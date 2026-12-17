@@ -5,7 +5,7 @@ const F = ARENA.floor;
 
 export function botInput(s, slot, mem) {
   const f = s.fighters[slot];
-  const out = { mx: 0, mz: 0, jump: false, shield: false, charge: false, acts: [] };
+  const out = { mx: 0, mz: 0, sy: 0, jump: false, shield: false, charge: false, acts: [] };
   if (!f || f.st === 'dead' || f.st === 'out' || s.phase !== 'fight') return out;
   const lvl = f.bot || 2;
   mem.cd = (mem.cd || 0) - 1;
@@ -75,12 +75,15 @@ export function botInput(s, slot, mem) {
   const aim = [(tgt.x - f.x) / (td || 1), (tgt.z - f.z) / (td || 1)];
   if (td < 1.9 && Math.abs(tgt.y - f.y) < 1.5) {
     const r = Math.random();
-    if (tgt.stress > 85 && r < 0.35 && f.ground) { out.acts.push({ k: 'smashStart', aim }); mem.chargeT = lvl === 3 ? 6 : 14; }
-    else if (r < 0.15 && f.ground) out.acts.push({ k: 'grab' });
-    else out.acts.push({ k: 'atk', aim: r < 0.5 ? null : aim });
+    const sx = Math.sign(tgt.x - f.x) || 1;
+    const above = tgt.y > f.y + 1.1, below = tgt.y < f.y - 0.9;
+    const dir = above ? [0, 1] : below && !f.ground ? [0, -1] : r < 0.45 ? [0, 0] : r < 0.75 ? [sx, 0] : f.ground ? [0, -1] : [sx, 0];
+    if (tgt.stress > 85 && r < 0.35 && f.ground) { out.acts.push({ k: 'smashStart', dir: above ? [0, 1] : [sx, 0] }); mem.chargeT = lvl === 3 ? 6 : 14; }
+    else if (r < 0.12 && f.ground) out.acts.push({ k: 'grab' });
+    else out.acts.push({ k: 'atk', dir });
     mem.cd = react;
   } else if (td < 7 && Math.random() < 0.03 * lvl) {
-    out.acts.push({ k: 'spc', dir: Math.random() < 0.6 ? 'n' : 'side', aim });
+    out.acts.push({ k: 'spc', dir: Math.random() < 0.6 ? 'n' : 'side', aim: [Math.sign(tgt.x - f.x) || 1, 0] });
     mem.cd = react + 10;
   } else if (f.char === 'AGR' && Math.random() < 0.004 && f.ground) {
     out.acts.push({ k: 'spc', dir: 'down' });

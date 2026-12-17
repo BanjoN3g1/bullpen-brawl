@@ -1,5 +1,5 @@
 // Fighters built from simple shapes with bold outlines, plus procedural animation.
-import { MeshBuilder, TransformNode, StandardMaterial, Color3, Mesh, Vector3, Matrix, Quaternion, LoadAssetContainerAsync } from './bjs.js';
+import { MeshBuilder, TransformNode, StandardMaterial, DynamicTexture, Color3, Mesh, Vector3, Matrix, Quaternion, LoadAssetContainerAsync, FresnelParameters } from './bjs.js';
 
 const matCache = new Map();
 export function toonMat(scene, hex, opts = {}) {
@@ -198,17 +198,42 @@ export function buildFighter(scene, charId, data, opts = {}) {
   return rig;
 }
 
+let paperMat = null;
+// The Bullpen Crier front page, drawn once and shared
+function newspaperMat(scene) {
+  if (paperMat && paperMat.getScene() === scene) return paperMat;
+  const tex = new DynamicTexture('crier', { width: 256, height: 340 }, scene, true);
+  const g = tex.getContext();
+  g.translate(256, 0); g.scale(-1, 1); // drawn mirrored: the camera sees the box's back face
+  g.fillStyle = '#f3efe3'; g.fillRect(0, 0, 256, 340);
+  g.fillStyle = '#141414'; g.font = 'bold 30px Georgia, serif'; g.textAlign = 'center';
+  g.fillText('THE BULLPEN', 128, 40); g.fillText('CRIER', 128, 72);
+  g.fillRect(14, 82, 228, 3); g.fillRect(14, 88, 228, 1);
+  g.font = 'bold 24px Georgia, serif'; g.fillText('FOLLOW-UP', 128, 118); g.fillText('QUESTIONS', 128, 144);
+  g.fillStyle = '#9a958a'; g.fillRect(16, 156, 108, 76);
+  g.fillStyle = '#555';
+  for (let col = 0; col < 2; col++) for (let r = 0; r < 16; r++) {
+    const x = col ? 134 : 16, y = col ? 160 + r * 10 : 240 + r * 10;
+    if (y > 326) continue;
+    g.fillRect(x, y, 104 - ((r * 37) % 23), 4);
+  }
+  tex.update();
+  const m = new StandardMaterial('crierMat', scene);
+  m.diffuseTexture = tex; m.emissiveTexture = tex; m.emissiveColor = new Color3(0.55, 0.55, 0.55);
+  m.specularColor = new Color3(0, 0, 0);
+  paperMat = m;
+  return m;
+}
+
 function buildProps(scene, rig, charId, m) {
   const props = {};
   const hide = (mesh) => { mesh.isVisible = false; mesh.getChildMeshes().forEach((c) => (c.isVisible = false)); return mesh; };
   if (charId === 'SBH') {
     // giant newspaper (Exposé)
     const paper = MeshBuilder.CreateBox('paper', { width: 0.9, height: 1.2, depth: 0.04 }, scene);
-    paper.material = toonMat(scene, '#f2efe6', { glow: 0.4 });
+    paper.material = newspaperMat(scene);
     outline(paper, 0.02);
     paper.parent = rig.parts.handR; paper.position.y = -0.4;
-    const mast = MeshBuilder.CreateBox('mast', { width: 0.8, height: 0.16, depth: 0.05 }, scene);
-    mast.material = toonMat(scene, '#141414'); mast.parent = paper; mast.position.y = 0.45;
     props.paper = hide(paper);
     // notepad (counter)
     const pad = MeshBuilder.CreateBox('pad', { width: 0.32, height: 0.42, depth: 0.04 }, scene);
@@ -287,7 +312,12 @@ export function preloadModels(scene) {
         const tex = mat.albedoTexture || mat.diffuseTexture;
         const sm = new StandardMaterial('modelMat' + id, scene);
         sm.diffuseTexture = tex; sm.specularColor = new Color3(0.06, 0.06, 0.06);
-        sm.emissiveColor = new Color3(0.42, 0.42, 0.42);
+        sm.emissiveColor = new Color3(1, 1, 1);
+        if (tex) sm.emissiveTexture = tex; // self-lit from its own colours so fighters never go dark against the windows
+        // bright rim light so fighters pop off the background
+        try {
+          sm.emissiveFresnelParameters = new FresnelParameters({ bias: 0.15, power: 2.4, leftColor: new Color3(0.95, 0.95, 0.95), rightColor: new Color3(0.42, 0.42, 0.42) });
+        } catch (e) { /* older builds */ }
         for (const mesh of c.meshes) if (mesh.material === mat) mesh.material = sm;
       }
       containers[id] = { ready: true, c };
@@ -404,9 +434,10 @@ export function poseFighter(rig, f, time, moves) {
   const st = f.st;
   const t = time;
   const fightStance = () => {
-    const br = Math.sin(t * 3) * 0.03;
-    rig.body.position.y = 0.88 + br;
-    P.spine.rotation.x = 0.12;
+    const br = Math.sin(t * 3.4) * 0.035;
+    rig.body.position.y = 0.86 + br;
+    P.spine.rotation.x = 0.16 + Math.sin(t * 3.4) * 0.04; P.spine.rotation.y = 0.25;
+    P.neck.rotation.y = -0.2;
     setR(P.shL, -0.9, 0, 0.35); setR(P.elL, -1.5, 0, 0);
     setR(P.shR, -0.7, 0, -0.3); setR(P.elR, -1.7, 0, 0);
     P.hipL.rotation.x = -0.15; P.kneeL.rotation.x = 0.3;
@@ -416,6 +447,32 @@ export function poseFighter(rig, f, time, moves) {
 
   if (f.held) show(f.held.type === 'pitchbook' ? 'heldBook' : 'heldStapler');
 
+  if (st === 'squat' || st === 'lag') {
+    // crouch: anticipation before a jump, impact after a landing
+    rig.body.position.y = st === 'squat' ? 0.66 : 0.72;
+    P.spine.rotation.x = 0.45; P.neck.rotation.x = -0.25;
+    P.hipL.rotation.x = -1.1; P.kneeL.rotation.x = 1.7; P.hipR.rotation.x = -0.7; P.kneeR.rotation.x = 1.5;
+    setR(P.shL, 0.3, 0, 0.5); setR(P.shR, 0.3, 0, -0.5); P.elL.rotation.x = -0.6; P.elR.rotation.x = -0.6;
+    return;
+  }
+  if (st === 'dodge' || st === 'spot') {
+    // tuck and turn sideways, slightly see-through (sold by the blink in the renderer)
+    const k = Math.min(1, f.dT / 6);
+    rig.body.rotation.y = (st === 'spot' ? 1.3 : 0.9) * k * (f.dT < 18 ? 1 : 0);
+    P.spine.rotation.x = 0.5 * k; P.neck.rotation.x = 0.3 * k;
+    P.hipL.rotation.x = -1.2 * k; P.kneeL.rotation.x = 1.8 * k; P.hipR.rotation.x = -0.9 * k; P.kneeR.rotation.x = 1.6 * k;
+    setR(P.shL, -0.6, 0, 0.9 * k); setR(P.shR, -0.6, 0, -0.9 * k); P.elL.rotation.x = -1.6; P.elR.rotation.x = -1.6;
+    if (st === 'dodge') rig.body.position.y = 0.92;
+    return;
+  }
+  if (st === 'roll') {
+    rig.body.position.y = 0.55;
+    rig.body.rotation.x = -(f.dT / 20) * Math.PI * 2;
+    P.hipL.rotation.x = -1.6; P.kneeL.rotation.x = 2.0; P.hipR.rotation.x = -1.6; P.kneeR.rotation.x = 2.0;
+    setR(P.shL, -1.2, 0, 0.3); setR(P.shR, -1.2, 0, -0.3); P.elL.rotation.x = -1.8; P.elR.rotation.x = -1.8;
+    P.spine.rotation.x = 0.8;
+    return;
+  }
   if (st === 'idle' || st === 'charge' && false) {
     if (f.taunt > 0) return tauntPose(rig, f, t, show);
     fightStance();
@@ -477,6 +534,20 @@ export function poseFighter(rig, f, time, moves) {
     rig.body.rotation.z = Math.sin(t * 5) * 0.2;
     P.neck.rotation.z = Math.sin(t * 5 + 1) * 0.4;
     setR(P.shL, 0, 0, 0.3); setR(P.shR, 0, 0, -0.3);
+    return;
+  }
+  if (st === 'charge' && f.smashId === 'upsmash') {
+    rig.body.position.x = Math.sin(t * 60) * 0.03 * Math.min(1, f.charge / 30);
+    rig.body.position.y = 0.72;
+    P.spine.rotation.x = 0.5; P.hipL.rotation.x = -1.0; P.kneeL.rotation.x = 1.5; P.hipR.rotation.x = -0.6; P.kneeR.rotation.x = 1.2;
+    setR(P.shL, 0.4, 0, 0.3); setR(P.shR, 0.4, 0, -0.3); P.elL.rotation.x = -0.4; P.elR.rotation.x = -0.4;
+    return;
+  }
+  if (st === 'charge' && f.smashId === 'dsmash') {
+    rig.body.position.x = Math.sin(t * 60) * 0.03 * Math.min(1, f.charge / 30);
+    rig.body.position.y = 0.7; rig.body.rotation.y = -0.6;
+    P.spine.rotation.x = 0.35; P.hipL.rotation.x = -1.0; P.kneeL.rotation.x = 1.4; P.hipR.rotation.x = 0.4; P.kneeR.rotation.x = 0.9;
+    setR(P.shL, -1.2, 0, 1.0); setR(P.shR, -1.2, 0, -1.0);
     return;
   }
   if (st === 'charge') {
@@ -565,6 +636,48 @@ function attackPose(rig, f, t, show) {
       rig.body.position.y = 0.88 + 0.15 * fwd;
       P.spine.rotation.x = -0.2 * fwd;
       if (anim === 'column') show('hat');
+      break;
+    case 'utilt':
+      // quick overhead swipe
+      setR(P.shR, lerp(-0.4, -3.0, fwd), 0, -0.3); P.elR.rotation.x = lerp(-1.4, -0.2, fwd);
+      setR(P.shL, -0.5, 0, 0.4); P.spine.rotation.x = -0.25 * fwd; P.neck.rotation.x = -0.4 * fwd;
+      rig.body.position.y = 0.88 + 0.08 * fwd;
+      break;
+    case 'dtilt':
+      // low crouching sweep
+      rig.body.position.y = 0.62;
+      P.spine.rotation.x = 0.55; P.hipL.rotation.x = -1.2; P.kneeL.rotation.x = 1.8; P.hipR.rotation.x = lerp(-0.4, -1.5, fwd); P.kneeR.rotation.x = lerp(1.4, 0.1, fwd);
+      setR(P.shR, lerp(-0.3, -1.3, fwd), 0, -0.4); P.elR.rotation.x = -0.2; setR(P.shL, 0.2, 0, 0.6);
+      break;
+    case 'dash':
+      // shoulder-first lunge
+      P.spine.rotation.x = 0.55; P.spine.rotation.y = -0.5;
+      setR(P.shR, -1.4, 0.6, -0.2); P.elR.rotation.x = -1.7; setR(P.shL, -0.2, 0, 0.8);
+      P.hipL.rotation.x = -1.0; P.kneeL.rotation.x = 1.0; P.hipR.rotation.x = 0.7; P.kneeR.rotation.x = 0.5;
+      rig.body.position.y = 0.8;
+      break;
+    case 'dsmash': {
+      rig.body.position.y = 0.66;
+      const sw = ph === 'wind' ? -0.8 : ph === 'hit' ? lerp(-0.8, 1.6, k) : 1.6;
+      rig.body.rotation.y = sw;
+      setR(P.shL, -1.5, 0, 1.4); setR(P.shR, -1.5, 0, -1.4); P.elL.rotation.x = -0.1; P.elR.rotation.x = -0.1;
+      P.hipL.rotation.x = -1.1; P.kneeL.rotation.x = 1.5; P.hipR.rotation.x = 0.6; P.kneeR.rotation.x = 0.8;
+      P.spine.rotation.x = 0.4;
+      break;
+    }
+    case 'bair': {
+      // back kick
+      const kk = ph === 'wind' ? 0.2 : ph === 'hit' ? 1 : 1 - k;
+      P.hipR.rotation.x = lerp(-0.6, 1.5, kk); P.kneeR.rotation.x = lerp(1.6, 0.1, kk);
+      P.hipL.rotation.x = -0.9; P.kneeL.rotation.x = 1.4;
+      P.spine.rotation.x = 0.4 * kk; P.neck.rotation.y = 0.6 * kk;
+      setR(P.shL, -0.6, 0, 0.9); setR(P.shR, -0.6, 0, -0.9);
+      break;
+    }
+    case 'uair':
+      rig.body.rotation.x = ph === 'hit' ? -k * Math.PI : 0;
+      setR(P.shR, lerp(-0.5, -3.1, fwd), 0, -0.2); setR(P.shL, lerp(-0.5, -3.1, fwd), 0, 0.2);
+      P.hipL.rotation.x = -0.8; P.kneeL.rotation.x = 1.3; P.hipR.rotation.x = -0.3; P.kneeR.rotation.x = 0.6;
       break;
     case 'nair':
       rig.body.rotation.y = ph === 'wind' ? 0 : ph === 'hit' ? k * Math.PI * 2 : 0;

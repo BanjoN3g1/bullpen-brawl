@@ -1,10 +1,12 @@
 // Turns simulation state into a 3D scene. Owns the camera that follows the local player.
 import {
   Matrix, Engine, Scene, FreeCamera, Vector3, MeshBuilder, Color3, TransformNode, StandardMaterial, DynamicTexture, Mesh,
+  DefaultRenderingPipeline, ShadowGenerator,
 } from './bjs.js';
+import { Fx } from './fx.js';
 import { buildWorld } from './world.js';
 import { buildFighter, poseFighter, toonMat, disposeFighter, preloadModels, attachModel, modelReady, driveModel } from './character.js';
-import { CHARS, ARENA } from '../sim/data.js';
+import { CHARS, ARENA, PZ } from '../sim/data.js';
 
 const TEAM_COLORS = ['#ff4d5a', '#2f86e0', '#3fc46b', '#ffb020'];
 
@@ -18,7 +20,7 @@ export class Renderer {
     this.world = buildWorld(this.scene);
     preloadModels(this.scene);
     this.cam = new FreeCamera('cam', new Vector3(0, 6, -14), this.scene);
-    this.cam.minZ = 0.2; this.cam.maxZ = 900; this.cam.fov = 0.82;
+    this.cam.minZ = 0.3; this.cam.maxZ = 900; this.cam.fov = 0.7;
     this.camYaw = 0; this.camPitch = 0.25; this.camDist = 10;
     this.camManualT = 0;
     this.camTarget = new Vector3(0, 1, 0);
@@ -31,12 +33,14 @@ export class Renderer {
     this.local = 0;
     this.lastDay = true;
     this.onFx = null;
-    this.makeParticlePool();
+    this.fx = new Fx(this.scene);
+    this.punch = 0; this.punchX = 0; this.punchY = 0;
+    this.setupLook();
     window.addEventListener('resize', () => this.engine.resize());
   }
 
   setupFighters(state) {
-    for (const r of this.rigs) if (r) { disposeFighter(r.rig); r.ring.dispose(); r.shadow.dispose(); }
+    for (const r of this.rigs) if (r) { disposeFighter(r.rig); r.ring.dispose(); r.shadow.dispose(); r.smear?.dispose(); }
     this.rigs = state.fighters.map((f) => this.makeRig(f, state));
     for (const [id, m] of this.meshes) m.dispose();
     this.meshes.clear();
@@ -56,7 +60,12 @@ export class Renderer {
     shadow.rotation.x = Math.PI / 2;
     const sm = new StandardMaterial('sh', this.scene); sm.diffuseColor = new Color3(0, 0, 0); sm.alpha = 0.35; sm.disableLighting = true;
     shadow.material = sm; shadow.isPickable = false;
-    return { rig, ring, shadow, char: f.char, casual };
+    // swing smear: a bright arc that shows where each attack hits
+    const smear = MeshBuilder.CreateDisc('smear', { radius: 1, arc: 0.42, tessellation: 28, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+    const smm = new StandardMaterial('smearM', this.scene); smm.disableLighting = true; smm.alphaMode = 1; smm.backFaceCulling = false; smm.disableDepthWrite = true;
+    smm.emissiveColor = Color3.FromHexString(f.char === 'SBH' ? '#fff3a0' : '#a8f4ff'); smm.diffuseTexture = this.fx.tex.ring; smm.opacityTexture = this.fx.tex.ring;
+    smear.material = smm; smear.isPickable = false; smear.setEnabled(false);
+    return { rig, ring, shadow, smear, char: f.char, casual };
   }
 
   // camera helpers for input mapping
@@ -68,49 +77,57 @@ export class Renderer {
   }
   snapCamera() { this.camManualT = 0; this.snapReq = true; }
 
-  makeParticlePool() {
-    const mats = {};
-    this.pool = [];
-    for (let i = 0; i < 90; i++) {
-      const m = MeshBuilder.CreateBox('pt', { size: 0.16 }, this.scene);
-      m.isPickable = false; m.setEnabled(false);
-      this.pool.push({ m, life: 0 });
-    }
-    this.ptMats = {};
+  // Post-processing, real shadows and a screen flash: the look that stops it feeling flat.
+  setupLook() {
+    const sc = this.scene;
+    try {
+      const pipe = new DefaultRenderingPipeline('look', true, sc, [this.cam]);
+      pipe.fxaaEnabled = true;
+      pipe.bloomEnabled = true; pipe.bloomThreshold = 0.72; pipe.bloomWeight = 0.32; pipe.bloomKernel = 48; pipe.bloomScale = 0.5;
+      pipe.imageProcessingEnabled = true;
+      pipe.imageProcessing.contrast = 1.14; pipe.imageProcessing.exposure = 1.04;
+      pipe.imageProcessing.vignetteEnabled = true; pipe.imageProcessing.vignetteWeight = 1.6; pipe.imageProcessing.vignetteStretch = 0.4;
+      pipe.chromaticAberrationEnabled = true; pipe.chromaticAberration.aberrationAmount = 0;
+      this.pipe = pipe;
+    } catch (e) { console.warn('post-processing off', e); }
+    try {
+      const sg = new ShadowGenerator(1024, this.world.sun);
+      sg.usePercentageCloserFiltering = true; sg.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+      sg.bias = 0.004; sg.normalBias = 0.02; sg.darkness = 0.35;
+      this.world.sun.position = new Vector3(-8, 18, 14);
+      this.world.sun.autoCalcShadowZBounds = true;
+      this.shadows = sg;
+      for (const m of this.world.shadowReceivers || []) m.receiveShadows = true;
+    } catch (e) { console.warn('shadows off', e); }
+    const flash = document.createElement('div');
+    flash.className = 'screen-flash';
+    document.body.appendChild(flash);
+    this.flashEl = flash;
+    // frame-time watchdog: drop the expensive extras on slow phones
+    this.slowFrames = 0;
   }
-  ptMat(hex) {
-    if (!this.ptMats[hex]) this.ptMats[hex] = toonMat(this.scene, hex, { glow: 1.0 });
-    return this.ptMats[hex];
+  screenFlash(col = '#fff', ms = 160) {
+    const el = this.flashEl; if (!el) return;
+    el.style.transition = 'none'; el.style.background = col; el.style.opacity = '0.4';
+    void el.offsetWidth;
+    el.style.transition = `opacity ${ms}ms ease-out`; el.style.opacity = '0';
   }
-  burst(x, y, z, n, hex, speed = 6, size = 1, life = 30, grav = 10) {
-    for (let i = 0; i < n; i++) {
-      const p = this.pool.find((q) => q.life <= 0);
-      if (!p) return;
-      p.life = life + Math.random() * 10; p.max = p.life;
-      p.m.setEnabled(true); p.m.material = this.ptMat(hex);
-      p.m.position.copyFromFloats(x, y, z);
-      const a = Math.random() * Math.PI * 2, b = (Math.random() - 0.3) * Math.PI;
-      p.v = new Vector3(Math.cos(a) * Math.cos(b), Math.sin(b) + 0.3, Math.sin(a) * Math.cos(b)).scale(speed * (0.4 + Math.random() * 0.8));
-      p.g = grav; p.s = size * (0.6 + Math.random() * 0.8);
-      p.m.scaling.setAll(p.s);
-      p.m.rotation.copyFromFloats(Math.random() * 3, Math.random() * 3, 0);
-    }
+  addCasters(root) {
+    if (!this.shadows || !root) return;
+    for (const m of root.getChildMeshes(false)) if (!m.name.startsWith('shield')) this.shadows.addShadowCaster(m, false);
   }
-  updateParticles(dt) {
-    for (const p of this.pool) {
-      if (p.life <= 0) continue;
-      p.life -= dt * 60;
-      p.v.y -= p.g * dt;
-      p.m.position.addInPlace(p.v.scale(dt));
-      p.m.rotation.x += dt * 6;
-      p.m.scaling.setAll(p.s * Math.max(0.05, p.life / p.max));
-      if (p.life <= 0) p.m.setEnabled(false);
-    }
-  }
+  burst(x, y, z, n, hex, speed = 6, size = 1, life = 30, grav = 10) { this.fx.burst(x, y, z, n, hex, speed, size, life, grav); }
+  updateParticles(dt) { this.fx.update(dt); }
 
   // ---------- per frame ----------
   render(state, localSlot, dt) {
     this.time += dt;
+    if (dt > 0.045) this.slowFrames++; else this.slowFrames = Math.max(0, this.slowFrames - 0.5);
+    if (this.slowFrames > 90 && !this.lowFx) {
+      this.lowFx = true;
+      if (this.pipe) { this.pipe.bloomEnabled = false; this.pipe.chromaticAberrationEnabled = false; }
+      if (this.shadows) this.shadows.mapSize = 512;
+    }
     this.local = localSlot;
     const W = this.world;
     if (state.day !== this.lastDay) { W.setDay(state.day); this.lastDay = state.day; }
@@ -121,7 +138,7 @@ export class Renderer {
       let r = this.rigs[i];
       const casual = state.conds.includes('casual');
       if (!r || r.char !== f.char || r.casual !== casual) {
-        if (r) { disposeFighter(r.rig); r.ring.dispose(); r.shadow.dispose(); }
+        if (r) { disposeFighter(r.rig); r.ring.dispose(); r.shadow.dispose(); r.smear?.dispose(); }
         r = this.rigs[i] = this.makeRig(f, state);
         this.burst(f.x, f.y + 1, f.z, 12, '#ffffff', 5);
       }
@@ -129,8 +146,36 @@ export class Renderer {
       r.rig.root.setEnabled(visible);
       r.ring.setEnabled(visible); r.shadow.setEnabled(visible && f.st !== 'ledge');
       if (!visible) return;
-      r.rig.root.position.copyFromFloats(f.x, f.y, f.z);
-      r.rig.root.rotation.y = f.face;
+      // hit-freeze shake, a slight turn toward the camera, squash and stretch
+      let shx = 0;
+      if (f.freeze > 0 && f.st === 'hurt') shx = Math.sin(this.time * 95) * 0.07 * Math.min(1, f.freeze / 4);
+      r.rig.root.position.copyFromFloats(f.x + shx, f.y, f.z);
+      const calm = f.st === 'idle' || f.st === 'run' || f.st === 'shield' || f.st === 'squat' || f.st === 'lag';
+      const want = f.face + Math.sign(Math.sin(f.face)) * (calm ? 0.55 : 0.28);
+      let dyaw = want - (r.yaw ?? want); while (dyaw > Math.PI) dyaw -= Math.PI * 2; while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      r.yaw = (r.yaw ?? want) + dyaw * Math.min(1, dt * 22);
+      r.rig.root.rotation.y = r.yaw;
+      let sqx = 1, sqy = 1;
+      if (f.st === 'squat') { sqx = 1.12; sqy = 0.84; }
+      else if (f.st === 'air' && f.vy > 7) { sqx = 0.92; sqy = 1.1; }
+      if (r.landT > 0) { r.landT -= dt; const k = Math.max(0, r.landT / 0.12); sqx = 1 + 0.14 * k; sqy = 1 - 0.18 * k; }
+      r.sqx = (r.sqx ?? 1) + (sqx - (r.sqx ?? 1)) * Math.min(1, dt * 30);
+      r.sqy = (r.sqy ?? 1) + (sqy - (r.sqy ?? 1)) * Math.min(1, dt * 30);
+      r.rig.root.scaling.copyFromFloats(r.sqx, r.sqy, r.sqx);
+      if (r.rig.model && !r.cast) { this.addCasters(r.rig.model); r.cast = true; }
+      // white flash on the fighter that just got hit
+      const flashOn = f.freeze > 0 && f.st === 'hurt';
+      if (r.flashOn !== flashOn && r.rig.model) {
+        r.flashOn = flashOn;
+        for (const m of r.rig.model.getChildMeshes(false)) { m.renderOverlay = flashOn; m.overlayColor = new Color3(1, 1, 1); m.overlayAlpha = 0.55; }
+      }
+      // launch smoke trail
+      const lsp = Math.hypot(f.lx, f.ly);
+      if (f.st === 'hurt' && lsp > 7 && f.freeze <= 0) {
+        r.trailT = (r.trailT || 0) + dt;
+        if (r.trailT > 0.03) { r.trailT = 0; this.fx.trail(f.x, f.y + 0.9, f.z, TEAM_COLORS[f.team], lsp > 16); }
+      }
+      this.updateSmear(r, f);
       if (!r.rig.model && modelReady(f.char)) attachModel(r.rig, this.scene);
       poseFighter(r.rig, f, this.time + i * 0.7, CHARS[f.char].moves);
       driveModel(r.rig);
@@ -142,7 +187,7 @@ export class Renderer {
       // shadow onto the surface below
       const gy = surfaceBelow(state, f.x, f.y, f.z);
       if (gy === null) r.shadow.setEnabled(false);
-      else { r.shadow.position.copyFromFloats(f.x, gy + 0.02, f.z); const s = Math.max(0.3, 1 - (f.y - gy) * 0.08); r.shadow.scaling.setAll(s); }
+      else { r.shadow.position.copyFromFloats(f.x, gy + 0.02, f.z); const s = Math.max(0.3, 1 - (f.y - gy) * 0.08); r.shadow.scaling.setAll(s * 0.8); }
       // buff auras
       if (f.buffs.alpha > 0 && Math.random() < 0.5) this.burst(f.x, f.y + 1, f.z, 1, '#b56cff', 2, 0.8, 20, -2);
       if (f.buffs.speed > 0 && Math.random() < 0.3) this.burst(f.x, f.y + 0.2, f.z, 1, '#8b5a2b', 1.5, 0.6, 18, -1);
@@ -369,15 +414,32 @@ export class Renderer {
       switch (e.k) {
         case 'hit': {
           const col = { zap: '#ffe14a', news: '#ffffff', cells: '#9cf7ff', ping: '#33d6e8', tape: '#ffd23f', steel: '#ff8a3d', column: '#c9ccd1', packets: '#33d6e8', formula: '#ffe14a', paper: '#ffffff', pulse: '#33d6e8', redpen: '#e02424', pitchbook: '#4a7bd4' }[e.style] || '#ffffff';
-          const n = Math.min(22, 5 + Math.floor(e.dmg * 1.1));
-          this.burst(e.x, e.y, e.z, n, col, 4 + e.dmg * 0.4, 1 + e.dmg / 14);
-          this.burst(e.x, e.y, e.z, 4, '#ffffff', 3, 1.4, 10);
-          if (e.vic === this.local || e.who === this.local) this.shake = Math.max(this.shake, Math.min(0.5, e.dmg / 30));
+          const vic = state.fighters[e.vic];
+          const dirX = f && vic ? Math.sign(vic.x - f.x) : 0;
+          this.fx.hit(e.x, e.y, PZ, col, e.dmg, dirX);
+          this.shake = Math.max(this.shake, Math.min(0.55, 0.08 + e.dmg / 28));
+          if (e.dmg >= 13) { this.punch = Math.max(this.punch, 0.55); this.punchX = e.x; this.punchY = e.y; }
           break;
         }
-        case 'bigHit': this.shake = Math.max(this.shake, 0.6); break;
+        case 'bigHit': {
+          const vic = state.fighters[e.vic];
+          this.shake = Math.max(this.shake, 0.75); this.punch = 1;
+          if (vic) { this.punchX = vic.x; this.punchY = vic.y + 1; }
+          this.screenFlash('rgba(255,250,235,0.6)', 110);
+          break;
+        }
+        case 'dash': if (f) this.fx.dust(f.x, f.y, f.z, -Math.sin(f.face), 4); break;
+        case 'skid': if (f) this.fx.dust(f.x, f.y, f.z, Math.sin(f.face), 6, 1.2); break;
+        case 'dodge': if (f) this.fx.spawn(f.x, f.y + 1, f.z - 0.3, { tex: 'ring', col: '#ffffff', size: 0.8, grow: 1.5, life: 12, alpha: 0.7 }); break;
+        case 'ffall': if (f) this.fx.spawn(f.x, f.y + 1.9, f.z - 0.3, { tex: 'star', col: '#ffffff', size: 0.7, grow: 0.5, life: 8 }); break;
         case 'ko': {
-          this.shake = 0.9;
+          this.shake = 1.1; this.punch = 1; this.punchX = Math.max(-14, Math.min(14, e.x)); this.punchY = Math.max(0, Math.min(10, e.y));
+          this.screenFlash(TEAM_COLORS[state.fighters[e.who]?.team ?? 0], 260);
+          {
+            const bx = Math.max(-18, Math.min(18, e.x)), by = Math.max(-5, Math.min(13, e.y));
+            const dl = Math.hypot(bx, by - 3) || 1;
+            this.fx.koBlast(bx, by, PZ, TEAM_COLORS[state.fighters[e.who]?.team ?? 0], bx / dl, (by - 3) / dl);
+          }
           const cx = Math.max(ARENA.floor.minX, Math.min(ARENA.floor.maxX, e.x)), cz = Math.max(ARENA.floor.minZ, Math.min(ARENA.floor.maxZ, e.z));
           const pane = this.world.shatter(cx, cz);
           if (pane) this.burst(pane.x, pane.y, pane.z, 30, '#cfefff', 9, 1.1, 50, 14);
@@ -385,9 +447,10 @@ export class Renderer {
           this.burst(e.x * 0.6, Math.min(12, Math.max(-6, e.y)), e.z * 0.6, 30, col, 12, 1.6, 50, 0);
           break;
         }
-        case 'jump': case 'djump': if (f) this.burst(f.x, f.y + 0.1, f.z, e.k === 'djump' ? 8 : 4, '#ffffff', 3, 0.7, 16, 2); break;
-        case 'land': if (f && e.hard) this.burst(f.x, f.y + 0.05, f.z, 6, '#d8dde3', 3, 0.7, 16, 4); break;
-        case 'block': this.burst(e.x, e.y, e.z, 6, '#9cf7ff', 4, 0.8); break;
+        case 'jump': if (f) { this.fx.dust(f.x, f.y, f.z, 0, e.hop ? 3 : 5); } break;
+        case 'djump': if (f) this.fx.ringFloor(f.x, f.y, f.z, '#ffffff', 1.2); break;
+        case 'land': if (f) { this.fx.dust(f.x, f.y, f.z, 1, e.hard ? 4 : 2, e.hard ? 1.2 : 0.8); this.fx.dust(f.x, f.y, f.z, -1, e.hard ? 4 : 2, e.hard ? 1.2 : 0.8); const r = this.rigs[e.who]; if (r) r.landT = 0.12; } break;
+        case 'block': this.fx.block(e.x, e.y, PZ); break;
         case 'shieldbreak': if (f) this.burst(f.x, f.y + 1, f.z, 24, '#ffe14a', 8, 1.2); break;
         case 'counter': this.burst(e.x, e.y, e.z, 18, '#ffe14a', 8, 1.2); this.shake = 0.4; break;
         case 'specialEdition': this.shake = 1.0; if (f) this.burst(f.x, f.y + 1, f.z, 50, '#ffe14a', 14, 1.5, 50, 0); break;
@@ -407,61 +470,62 @@ export class Renderer {
     }
   }
 
+  updateSmear(r, f) {
+    const m = f.move, sm = r.smear;
+    const on = f.st === 'attack' && m && m.hb && m.hb[0].dmg !== undefined && !m.grab && f.mf >= m.s - 1 && f.mf < m.s + m.a + 4;
+    if (!on) { if (sm.isEnabled()) sm.setEnabled(false); return; }
+    const hb = m.hb[0];
+    const right = Math.sin(f.face) >= 0 ? 1 : -1;
+    const t = (f.mf - (m.s - 1)) / (m.a + 5);
+    const reach = Math.max(0.9, Math.abs(hb.f) + hb.r * 0.9);
+    sm.setEnabled(true);
+    sm.position.copyFromFloats(f.x, f.y + Math.max(0.4, Math.min(1.6, hb.u)), f.z - 0.35);
+    sm.scaling.copyFromFloats(reach * right, reach, 1);
+    const id = f.moveId || '';
+    let rot = -0.9; // forward sweep
+    if (/^u|upsmash|column/.test(id) || hb.ang > 75) rot = 0.25;
+    else if (/^d(air|tilt)/.test(id) || hb.ang < 0) rot = Math.PI + 0.55;
+    else if (id === 'bair') rot = Math.PI - 1.2;
+    else if (id === 'nair' || id === 'dsmash') rot = (f.mf * 0.5) % (Math.PI * 2);
+    sm.rotation.z = rot + t * 0.6;
+    sm.visibility = (1 - t) * 0.85;
+  }
+
+  // Side-on camera that frames every fighter, like a classic platform fighter.
   updateCamera(state, dt) {
-    const me = state.fighters[this.local];
-    if (!me) return;
-    let tx = me.x, ty = me.y + 1.2, tz = me.z;
-    if (me.st === 'dead' || me.st === 'out') { tx = 0; ty = 2; tz = 0; }
-    // nearest rival
-    let riv = null, rd = 1e9;
+    const CEIL_CAM = 7.0;
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, n = 0;
     for (const o of state.fighters) {
-      if (o === me || o.team === me.team || o.st === 'dead' || o.st === 'out') continue;
-      const d = Math.hypot(o.x - me.x, o.z - me.z);
-      if (d < rd) { rd = d; riv = o; }
+      if (o.st === 'dead' || o.st === 'out') continue;
+      const x = Math.max(-10, Math.min(10, o.x)), y = Math.max(-1, Math.min(7.5, o.y)); // launched fighters fly out of frame, like the real thing
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y + 1.8); n++;
     }
-    this.camManualT -= dt;
-    let wantDist = 9.5;
-    if (riv) {
-      const dx = riv.x - tx, dz = riv.z - tz;
-      // look a little toward the rival so both fit
-      tx += dx * 0.35; tz += dz * 0.35; ty += (riv.y + 1.2 - ty) * 0.25;
-      wantDist = Math.min(17, 8.5 + rd * 0.55);
-    }
-    // The stage is framed like the concept art: camera on the open side, looking at the window wall.
-    // It swings a little with the action and can be dragged, but never turns away from the bay.
-    if (this.camManualT <= 0) {
-      const want = Math.max(-0.4, Math.min(0.4, tx * 0.035));
-      this.camYaw += (want - this.camYaw) * (this.snapReq ? 1 : Math.min(1, dt * 1.4));
-      this.camPitch += (0.25 - this.camPitch) * Math.min(1, dt * 1.2);
-      this.snapReq = false;
-    }
-    this.camYaw = Math.max(-0.6, Math.min(0.6, this.camYaw));
-    this.camDist += (wantDist - this.camDist) * Math.min(1, dt * 3);
-    this.camTarget.x += (tx - this.camTarget.x) * Math.min(1, dt * 8);
-    this.camTarget.y += (ty - this.camTarget.y) * Math.min(1, dt * 6);
-    this.camTarget.z += (tz - this.camTarget.z) * Math.min(1, dt * 8);
-    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
-    const px = this.camTarget.x - Math.sin(this.camYaw) * cp * this.camDist;
-    const pz = this.camTarget.z - Math.cos(this.camYaw) * cp * this.camDist;
-    const py = this.camTarget.y + sp * this.camDist + 0.6;
-    this.shake *= 0.88;
-    const sh = this.shake * 0.25;
-    this.cam.position.copyFromFloats(px + (Math.random() - 0.5) * sh, py + (Math.random() - 0.5) * sh, pz + (Math.random() - 0.5) * sh);
-    this.cam.setTarget(this.camTarget);
-    // fade window frames, glass and plants that sit between the camera and the action
-    const cx = this.cam.position.x, cz = this.cam.position.z, ax = this.camTarget.x, az = this.camTarget.z;
-    const sx = ax - cx, sz = az - cz, sl = sx * sx + sz * sz || 1;
-    for (const m of this.world.occluders) {
-      const px = m.position.x - cx, pz = m.position.z - cz;
-      const t = (px * sx + pz * sz) / sl;
-      let v = 1;
-      if (t > -0.15 && t < 0.85) {
-        const qx = px - sx * t, qz = pz - sz * t;
-        if (qx * qx + qz * qz < 2.6) v = 0.12;
-      }
-      if (Math.hypot(px, pz) < 2.2) v = 0.12;
-      if (m.visibility !== v) m.visibility = v;
-    }
+    if (!n) { minX = -4; maxX = 4; minY = 0; maxY = 3; }
+    const aspect = this.engine.getRenderWidth() / Math.max(1, this.engine.getRenderHeight());
+    const spanX = maxX - minX + 6, spanY = maxY - minY + 3.6;
+    const tv = Math.tan(this.cam.fov / 2);
+    let dist = Math.max(spanY / 2 / tv, spanX / 2 / (tv * aspect));
+    dist = Math.max(8, Math.min(17, dist));
+    let tx = (minX + maxX) / 2, ty = (minY + maxY) / 2 + 0.6;
+    tx = Math.max(-12, Math.min(12, tx)); ty = Math.max(1.9, Math.min(4.6, ty));
+    // punch-in on big hits
+    this.punch = Math.max(0, this.punch - dt * 2.2);
+    const pk = this.punch * this.punch;
+    dist *= 1 - 0.28 * pk; tx += (this.punchX - tx) * 0.5 * pk; ty += (this.punchY - ty) * 0.5 * pk;
+    this.camDist += (dist - this.camDist) * Math.min(1, dt * 3.2);
+    this.camTarget.x += (tx - this.camTarget.x) * Math.min(1, dt * 4.5);
+    this.camTarget.y += (ty - this.camTarget.y) * Math.min(1, dt * 4);
+    this.camTarget.z = PZ + 1.5;
+    const pitch = 0.14;
+    this.camYaw = 0;
+    const px = this.camTarget.x * 0.92;
+    const py = Math.min(CEIL_CAM, this.camTarget.y + Math.sin(pitch) * this.camDist); // stay under the ceiling
+    const pz = this.camTarget.z - Math.cos(pitch) * this.camDist;
+    this.shake *= Math.pow(0.86, dt * 60);
+    const sh = this.shake * 0.3;
+    this.cam.position.copyFromFloats(px + (Math.random() - 0.5) * sh, py + (Math.random() - 0.5) * sh, pz);
+    this.cam.setTarget(new Vector3(this.camTarget.x + (Math.random() - 0.5) * sh * 0.3, this.camTarget.y, this.camTarget.z));
+    if (this.pipe && this.pipe.chromaticAberrationEnabled) this.pipe.chromaticAberration.aberrationAmount = 60 * pk;
   }
 
   // project world point to CSS pixels (for HUD off-screen bubbles)

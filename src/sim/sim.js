@@ -1,6 +1,8 @@
 // Core match simulation. Pure data in, pure data out, so the host can run it
 // and send snapshots to the other phones. No rendering code in here.
-import { ARENA, PHYS, CHARS, ITEMS, CONDITIONS, BREAKS, DT } from './data.js';
+import { ARENA, PHYS, CHARS, ITEMS, CONDITIONS, BREAKS, DT, PZ } from './data.js';
+const RIGHT = Math.PI / 2, LEFT = -Math.PI / 2;
+const sideOf = (v, fallback) => (v > 0.05 ? RIGHT : v < -0.05 ? LEFT : fallback);
 
 // ---------- small helpers ----------
 export function rng(state) {
@@ -175,7 +177,12 @@ export function step(s, inputs) {
   s.phaseT++;
   s.timeLeft--;
 
-  for (let i = 0; i < s.fighters.length; i++) updateFighter(s, s.fighters[i], inputs[i] || EMPTY);
+  for (let i = 0; i < s.fighters.length; i++) {
+    const f = s.fighters[i];
+    updateFighter(s, f, inputs[i] || EMPTY);
+    // keep everyone on the fight plane, facing left or right
+    if (f.st !== 'dead' && f.st !== 'out') { f.z = PZ; f.face = Math.sin(f.face) >= 0 ? RIGHT : LEFT; }
+  }
   separateFighters(s);
   updateProjectiles(s);
   updateStructs(s);
@@ -204,6 +211,15 @@ function speedMult(s, f) {
 function canAct(f) {
   return (f.st === 'idle' || f.st === 'run' || f.st === 'air') && f.hitstun <= 0 && f.freeze <= 0;
 }
+// Directional input from the stick at the moment a button was pressed: [x (screen right), y (up)]
+function dirOf(a, inp) {
+  if (a.dir && Array.isArray(a.dir)) return a.dir;
+  if (a.aim) return [a.aim[0], 0];
+  return [inp.mx || 0, inp.sy || 0];
+}
+function startSquat(s, f) {
+  f.st = 'squat'; f.sqT = PHYS.jumpSquat; f.shortHop = false; f.vx *= 0.8;
+}
 
 function updateFighter(s, f, inp) {
   // timers
@@ -215,14 +231,29 @@ function updateFighter(s, f, inp) {
   if (f.st === 'dead') {
     if (--f.respawnT <= 0) {
       if (f.lives <= 0) { f.st = 'out'; return; }
-      f.st = 'air'; f.x = 0; f.y = 7; f.z = 0; f.vx = f.vy = f.vz = 0; f.lx = f.ly = f.lz = 0;
+      f.st = 'air'; f.x = 0; f.y = 7; f.z = PZ; f.vx = f.vy = f.vz = 0; f.lx = f.ly = f.lz = 0;
       f.inv = 150; f.jumps = 1; f.helpless = false; f.stress = 0; f.hitstun = 0;
       fx(s, { k: 'respawn', who: f.slot });
     }
     return;
   }
   if (f.st === 'out') return;
-  if (f.freeze > 0) { f.freeze--; return; }
+  if (f.freeze > 0) {
+    f.freeze--;
+    // directional influence: hold the stick when you get hit to bend the launch angle
+    if (f.freeze === 0 && f.diPend) {
+      f.diPend = false;
+      const dx = inp.mx || 0, dy = inp.sy || 0, L = Math.hypot(f.lx, f.ly);
+      if (L > 1 && Math.hypot(dx, dy) > 0.3) {
+        const cross = (f.lx * dy - f.ly * dx) / (L * Math.hypot(dx, dy));
+        const th = clamp(cross, -1, 1) * 0.3;
+        const c = Math.cos(th), sn = Math.sin(th);
+        const nx = f.lx * c - f.ly * sn, ny = f.lx * sn + f.ly * c;
+        f.lx = nx; f.ly = ny;
+      }
+    }
+    return;
+  }
 
   f.sf++;
   const g = PHYS.gravity * (hasCond(s, 'bear') ? 1.22 : 1);
@@ -243,12 +274,47 @@ function updateFighter(s, f, inp) {
     const inward = { x: -Math.sign(f.x) * (Math.abs(f.x) > F.maxX ? 1 : 0), z: -Math.sign(f.z) * (Math.abs(f.z) > F.maxZ ? 1 : 0) };
     const wants = inp.jump || inp.acts.length > 0 || (inp.mx * inward.x + inp.mz * inward.z) > 0.5;
     if (wants && f.ledgeT > 8) {
-      f.x = clamp(f.x, F.minX + 0.6, F.maxX - 0.6); f.z = clamp(f.z, F.minZ + 0.6, F.maxZ - 0.6);
+      f.x = clamp(f.x, F.minX + 0.6, F.maxX - 0.6); f.z = PZ;
       f.y = 0; f.vy = 0; f.st = 'idle'; f.ground = true; f.inv = Math.max(f.inv, 20);
       fx(s, { k: 'climb', who: f.slot });
     } else if (f.ledgeT > 170) {
       f.st = 'air'; f.vy = -2; f.helpless = false; f.ledgeT = 0;
     }
+    return;
+  }
+
+  // jump squat: release before it ends for a short hop
+  if (f.st === 'squat') {
+    if (!inp.jump) f.shortHop = true;
+    if (--f.sqT <= 0) {
+      f.vy = f.shortHop ? PHYS.hopV : PHYS.jumpV;
+      f.ground = false; f.st = 'air'; f.jumps = 1; f.y += 0.01;
+      if (Math.abs(inp.mx) > 0.3) f.vx = inp.mx * PHYS.airSpeed;
+      fx(s, { k: 'jump', who: f.slot, hop: f.shortHop });
+    } else return;
+  }
+  // landing lag
+  if (f.st === 'lag') { f.vx *= 0.8; if (--f.lagT <= 0) f.st = 'idle'; }
+  // dodges: invincible frames, then vulnerable recovery
+  if (f.st === 'dodge' || f.st === 'roll' || f.st === 'spot') {
+    f.dT++;
+    const dur = f.st === 'dodge' ? 30 : f.st === 'roll' ? 24 : 22;
+    if (f.dT === 3) f.inv = Math.max(f.inv, f.st === 'dodge' ? 18 : 14);
+    if (f.st === 'roll') { f.vx = f.dDir * (f.dT < 16 ? 9.5 * (1 - f.dT / 18) : 0); }
+    if (f.st === 'spot') f.vx = 0;
+    if (f.st === 'dodge') {
+      if (f.dT < 12) { f.vx = f.dVx * (1 - f.dT / 14); f.vy = f.dVy * (1 - f.dT / 14); }
+      else { f.vx *= 0.9; f.vy -= PHYS.gravity * DT; }
+    }
+    const nx = f.x + f.vx * DT, ny = f.y + (f.st === 'dodge' ? f.vy * DT : 0);
+    if (f.st === 'dodge') {
+      if (ny <= 0 && onMainFloor(nx, PZ) && f.vy <= 0) { f.y = 0; f.ground = true; f.onFloor = true; f.vy = 0; f.st = 'lag'; f.lagT = 10; fx(s, { k: 'land', who: f.slot }); }
+      else { f.x = nx; f.y = ny; }
+    } else f.x = clamp(nx, F.minX + 0.05, F.maxX - 0.05);
+    f.z = PZ;
+    if (f.dT >= dur) f.st = f.ground ? (inp.shield && f.st !== 'dodge' ? 'shield' : 'idle') : 'air';
+    const od = outsideDist(f.x, f.z);
+    if (od > ARENA.blast.out || f.y < ARENA.blast.low || f.y > ARENA.blast.high) koFighter(s, f);
     return;
   }
 
@@ -259,6 +325,12 @@ function updateFighter(s, f, inp) {
   }
 
   // shield
+  if (f.st === 'shield' && f.sf > 2 && (Math.abs(inp.mx || 0) > 0.75 || (inp.sy || 0) < -0.75)) {
+    if ((inp.sy || 0) < -0.75) { f.st = 'spot'; f.dT = 0; }
+    else { f.st = 'roll'; f.dT = 0; f.dDir = Math.sign(inp.mx); f.face = f.dDir > 0 ? LEFT : RIGHT; }
+    fx(s, { k: 'dodge', who: f.slot });
+    return;
+  }
   if (f.st === 'shield') {
     f.shieldHP -= 0.25;
     if (!inp.shield || f.hitstun > 0) f.st = 'idle';
@@ -273,6 +345,14 @@ function updateFighter(s, f, inp) {
 
   // ---- actions ----
   const acts = inp.acts || [];
+  if (!f.ground && canAct(f) && !f.helpless && !f.dodged && acts.some((a) => a.k === 'shield')) {
+    const dx = inp.mx || 0, dy = inp.sy || 0, l = Math.hypot(dx, dy);
+    f.st = 'dodge'; f.dT = 0; f.dodged = true; f.lx = f.ly = 0;
+    if (l > 0.3) { f.dVx = (dx / l) * PHYS.dodgeSpeed; f.dVy = (dy / l) * PHYS.dodgeSpeed; }
+    else { f.dVx = f.vx * 0.3; f.dVy = 0; }
+    fx(s, { k: 'dodge', who: f.slot, air: true });
+    return;
+  }
   if (canAct(f) || f.st === 'shield') {
     for (const a of acts) {
       if (doAction(s, f, a, inp)) break;
@@ -286,7 +366,7 @@ function updateFighter(s, f, inp) {
   // charging smash
   if (f.st === 'charge') {
     f.charge++;
-    if (!inp.charge || f.charge >= 60) startMove(s, f, 'smash', f.aimX, f.aimZ);
+    if (!inp.charge || f.charge >= 60) startMove(s, f, f.smashId || 'smash', f.aimX, f.aimZ);
   }
 
   // ---- move progression ----
@@ -301,41 +381,42 @@ function updateFighter(s, f, inp) {
   const inMove = f.st === 'attack';
 
   if (f.ground) {
-    let tx = 0, tz = 0;
-    if (controllable && !inMove) { tx = mx * PHYS.runSpeed * sp; tz = mz * PHYS.runSpeed * sp; }
-    const a = PHYS.groundAccel * DT;
+    const busy = inMove || f.st === 'lag';
+    let tx = 0;
+    if (controllable && !busy && Math.abs(mx) > 0.2) {
+      // dash burst when starting a run, then a steady run
+      if (f.st === 'idle' && Math.abs(mx) > 0.6) { f.dashT = PHYS.dashFrames; fx(s, { k: 'dash', who: f.slot }); }
+      const want = sideOf(mx, f.face);
+      if (f.st === 'run' && want !== f.face && Math.abs(f.vx) > 3) fx(s, { k: 'skid', who: f.slot });
+      f.face = want;
+      tx = mx * (f.dashT > 0 ? PHYS.dashSpeed / Math.max(0.6, Math.abs(mx)) * Math.abs(mx) : PHYS.runSpeed) * sp;
+      if (f.dashT > 0) tx = Math.sign(mx) * PHYS.dashSpeed * sp;
+      f.st = 'run';
+    } else if (controllable && !busy && f.st === 'run') f.st = 'idle';
+    if (f.dashT > 0) f.dashT--;
+    const a = (f.dashT > 0 ? 90 : PHYS.groundAccel) * DT;
     f.vx += clamp(tx - f.vx, -a, a);
-    f.vz += clamp(tz - f.vz, -a, a);
-    if (controllable && !inMove) {
-      if (ml > 0.2) { f.face = turnToward(f.face, Math.atan2(mx, mz), 0.35); f.st = 'run'; }
-      else if (f.st === 'run') f.st = 'idle';
-    }
-    // jump
-    if (controllable && !inMove && acts.some((a) => a.k === 'jump')) {
-      f.vy = inp.jump ? PHYS.jumpV : PHYS.hopV;
-      const held = acts.find((a) => a.k === 'jump');
-      if (held && held.hop) f.vy = PHYS.hopV;
-      f.ground = false; f.st = 'air'; f.jumps = 1;
-      fx(s, { k: 'jump', who: f.slot });
-    }
+    f.vz = 0;
+    // jump (with a short squat first)
+    if (controllable && !busy && acts.some((a) => a.k === 'jump')) startSquat(s, f);
   } else {
     if (controllable && !(inMove && f.move?.recovery)) {
       const a = PHYS.airAccel * DT;
-      const tx = mx * PHYS.airSpeed * sp, tz = mz * PHYS.airSpeed * sp;
-      if (ml > 0.1) {
-        f.vx += clamp(tx - f.vx, -a, a);
-        f.vz += clamp(tz - f.vz, -a, a);
-      } else { f.vx *= 0.985; f.vz *= 0.985; }
-      if (!inMove && ml > 0.3) f.face = turnToward(f.face, Math.atan2(mx, mz), 0.12);
+      const tx = mx * PHYS.airSpeed * sp;
+      if (Math.abs(mx) > 0.1) f.vx += clamp(tx - f.vx, -a, a);
+      else f.vx *= 0.985;
+      f.vz = 0;
       // double jump
       if (!inMove && !f.helpless && f.jumps > 0 && acts.some((a) => a.k === 'jump')) {
         f.vy = PHYS.doubleJumpV; f.jumps--; f.lx *= 0.5; f.lz *= 0.5; f.ly = Math.min(f.ly, 0);
+        if (Math.abs(mx) > 0.3) { f.vx = mx * PHYS.airSpeed; f.face = sideOf(mx, f.face); }
         fx(s, { k: 'djump', who: f.slot });
       }
     }
     if (!(f.move && f.move.crane && f.mf >= f.move.s && f.mf < f.move.s + f.move.a)) {
       f.vy -= g * DT;
-      const maxF = inp.fastfall ? PHYS.fastFall : PHYS.maxFall;
+      if (inp.fastfall && f.vy < 2 && f.hitstun <= 0 && !f.ffall) { f.ffall = true; f.vy = Math.min(f.vy, -PHYS.fastFall * 0.8); fx(s, { k: 'ffall', who: f.slot }); }
+      const maxF = f.ffall ? PHYS.fastFall : PHYS.maxFall;
       if (f.vy < -maxF) f.vy = -maxF;
     }
   }
@@ -348,7 +429,8 @@ function updateFighter(s, f, inp) {
 
   // integrate
   const nx = f.x + (f.vx + f.lx) * DT;
-  const nz = f.z + (f.vz + f.lz) * DT;
+  f.vz = 0; f.lz = 0;
+  const nz = PZ;
   const ny = f.y + (f.vy + f.ly) * DT;
 
   // ground walking: don't walk off the main floor unless launched
@@ -377,9 +459,9 @@ function updateFighter(s, f, inp) {
       // land
       if (f.hitstun > 0 && vyTot < -14) { f.ly = -vyTot * 0.45; f.vy = 0; f.ground = false; fx(s, { k: 'bounce', who: f.slot }); f.y = f.y + 0.01; }
       else {
-        f.vy = 0; f.ly = 0; f.jumps = 1; f.helpless = false;
+        f.vy = 0; f.ly = 0; f.jumps = 1; f.helpless = false; f.dodged = false; f.ffall = false;
         if (f.st === 'air') f.st = 'idle';
-        if (f.st === 'attack' && f.move?.air) { f.st = 'idle'; f.move = null; } // landing cancels aerials
+        if (f.st === 'attack' && f.move?.air) { f.st = 'lag'; f.lagT = PHYS.landLag; f.move = null; } // landing cancels aerials, with a little lag
         fx(s, { k: 'land', who: f.slot, hard: vyTot < -12 });
       }
     } else { f.vy = 0; }
@@ -388,12 +470,13 @@ function updateFighter(s, f, inp) {
     if (f.st === 'idle' || f.st === 'run') f.st = 'air';
   }
 
+  if (f.helpless && f.ground) f.helpless = false;
   // ledge grab
   if (!f.ground && f.vy + f.ly < 0 && f.hitstun <= 0 && f.st !== 'attack' && f.grabbedBy < 0) {
     const od = outsideDist(f.x, f.z);
     if (od > 0.05 && od < 1.0 && f.y < 0.1 && f.y > -1.8) {
       f.st = 'ledge'; f.ledgeT = 0; f.vx = f.vy = f.vz = f.lx = f.ly = f.lz = 0;
-      f.y = -1.3; f.jumps = 1; f.helpless = false; f.inv = Math.max(f.inv, 40);
+      f.y = -1.3; f.jumps = 1; f.helpless = false; f.dodged = false; f.ffall = false; f.inv = Math.max(f.inv, 40);
       // snap to just outside the edge, facing in
       const cx = clamp(f.x, F.minX, F.maxX), cz = clamp(f.z, F.minZ, F.maxZ);
       const dx = f.x - cx, dz = f.z - cz, d = len2(dx, dz) || 1;
@@ -420,7 +503,7 @@ function koFighter(s, f) {
   // VP in the Backup saves you once
   if (f.buffs.vp > 0) {
     f.buffs.vp = 0;
-    f.x = clamp(f.x, F.minX + 1, F.maxX - 1); f.z = clamp(f.z, F.minZ + 1, F.maxZ - 1); f.y = 2;
+    f.x = clamp(f.x, F.minX + 1, F.maxX - 1); f.z = PZ; f.y = 2;
     f.lx = f.ly = f.lz = 0; f.vx = f.vz = 0; f.vy = 4; f.hitstun = 0; f.st = 'air'; f.inv = 90;
     fx(s, { k: 'vpsave', who: f.slot });
     return;
@@ -455,7 +538,7 @@ function nearestRival(s, f, maxD = 99) {
 }
 
 function aimAt(f, o) {
-  return Math.atan2(o.x - f.x, o.z - f.z);
+  return sideOf(o.x - f.x, f.face);
 }
 
 function doAction(s, f, a, inp) {
@@ -468,54 +551,72 @@ function doAction(s, f, a, inp) {
   switch (a.k) {
     case 'atk': {
       if (s.brk?.id === 'mdwalk') mdSin(s, f);
-      if (f.held) { useHeld(s, f, a.aim); return true; }
-      let aimed = a.aim && len2(a.aim[0], a.aim[1]) > 0.1;
+      if (f.held) { useHeld(s, f, a.aim || (a.dir ? [a.dir[0], 0] : null)); return true; }
       const nr = nearestRival(s, f);
-      if (!aimed && nr) f.face = aimAt(f, nr.o);
-      if (aimed) f.face = Math.atan2(a.aim[0], a.aim[1]);
-      if (air) {
-        if (aimed) startMove(s, f, 'fair');
-        else if (nr && nr.o.y < f.y - 1.0 && Math.hypot(nr.o.x - f.x, nr.o.z - f.z) < 1.5) startMove(s, f, 'dair');
-        else startMove(s, f, nr && nr.d < 2.2 ? 'nair' : 'fair');
-      } else {
-        if (nr && nr.o.y > f.y + 1.6 && Math.hypot(nr.o.x - f.x, nr.o.z - f.z) < 2.0 && !aimed) startMove(s, f, 'upsmash');
-        else if (aimed) startMove(s, f, 'reach');
-        else if (nr && nr.d < 1.7) {
-          const j = f.jabWindow > 0 && f.jab < 3 ? f.jab + 1 : 1;
-          f.jab = j > 3 ? 1 : j;
-          startMove(s, f, 'jab' + f.jab);
-        } else {
-          // auto-pick by distance: reach attack at mid range, lunge forward when far
-          startMove(s, f, 'reach');
-        }
+      if (a.easy) {
+        // Easy mode: the game picks the move from where the rival is
+        if (nr) f.face = aimAt(f, nr.o);
+        const dy = nr ? nr.o.y - f.y : 0, dxa = nr ? Math.abs(nr.o.x - f.x) : 9;
+        if (air) startMove(s, f, dy > 1.2 && dxa < 1.5 ? 'uair' : dy < -1.0 && dxa < 1.5 ? 'dair' : nr && nr.d < 2.0 ? 'nair' : 'fair');
+        else if (dy > 1.5 && dxa < 2) startMove(s, f, 'utilt');
+        else if (nr && nr.d < 1.6) { const j = f.jabWindow > 0 && f.jab < 3 ? f.jab + 1 : 1; f.jab = j; startMove(s, f, 'jab' + j); }
+        else startMove(s, f, f.st === 'run' ? 'dashatk' : 'reach');
+        return true;
       }
+      const [dx, dy] = dirOf(a, inp);
+      const up = dy > 0.5 && dy >= Math.abs(dx), down = dy < -0.5 && -dy >= Math.abs(dx), side = Math.abs(dx) > 0.5 && !up && !down;
+      if (air) {
+        const fwd = dx * Math.sin(f.face);
+        startMove(s, f, up ? 'uair' : down ? 'dair' : side ? (fwd > 0 ? 'fair' : 'bair') : 'nair');
+        return true;
+      }
+      if (up) { startMove(s, f, 'utilt'); return true; }
+      if (down) { startMove(s, f, 'dtilt'); return true; }
+      if (side) {
+        f.face = sideOf(dx, f.face);
+        startMove(s, f, (f.dashT > 0 || (f.st === 'run' && Math.abs(f.vx) > PHYS.runSpeed * 0.8)) ? 'dashatk' : 'reach');
+        return true;
+      }
+      // neutral: jab combo, turning to face the closest rival
+      if (nr && Math.abs(nr.o.x - f.x) < 3) f.face = aimAt(f, nr.o);
+      const j = f.jabWindow > 0 && f.jab < 3 ? f.jab + 1 : 1;
+      f.jab = j > 3 ? 1 : j;
+      startMove(s, f, 'jab' + f.jab);
       return true;
     }
     case 'smashStart': {
       if (s.brk?.id === 'mdwalk') mdSin(s, f);
-      if (f.held) { useHeld(s, f, a.aim); return true; }
-      if (a.aim && len2(a.aim[0], a.aim[1]) > 0.1) f.face = Math.atan2(a.aim[0], a.aim[1]);
-      else { const nr = nearestRival(s, f); if (nr) f.face = aimAt(f, nr.o); }
-      if (air) { startMove(s, f, 'fair'); return true; }
+      if (f.held) { useHeld(s, f, a.aim || (a.dir ? [a.dir[0], 0] : null)); return true; }
+      const [dx, dy] = dirOf(a, inp);
+      const up = dy > 0.5 && dy >= Math.abs(dx), down = dy < -0.5 && -dy >= Math.abs(dx);
+      if (air) {
+        const fwd = dx * Math.sin(f.face);
+        startMove(s, f, up ? 'uair' : down ? 'dair' : Math.abs(dx) > 0.5 ? (fwd > 0 ? 'fair' : 'bair') : 'nair');
+        return true;
+      }
+      if (Math.abs(dx) > 0.3 && !up && !down) f.face = sideOf(dx, f.face);
+      else if (!up && !down) { const nr = nearestRival(s, f); if (nr) f.face = aimAt(f, nr.o); }
       f.st = 'charge'; f.charge = 0; f.sf = 0; f.move = null;
-      f.aimX = Math.sin(f.face); f.aimZ = Math.cos(f.face);
+      f.smashId = up ? 'upsmash' : down ? 'dsmash' : 'smash';
+      f.aimX = Math.sin(f.face); f.aimZ = 0;
       fx(s, { k: 'charge', who: f.slot });
       return true;
     }
     case 'spc': {
       if (s.brk?.id === 'mdwalk') mdSin(s, f);
-      const dir = a.dir || 'n';
-      if (dir === 'up' && (air || !a.aim)) {
+      let dir = a.dir || 'n';
+      if (Array.isArray(dir)) {
+        const [dx, dy] = dir;
+        dir = dy > 0.5 && dy >= Math.abs(dx) ? 'up' : dy < -0.5 && -dy >= Math.abs(dx) ? 'down' : Math.abs(dx) > 0.5 ? 'side' : 'n';
+        if (dir === 'side') f.face = sideOf(dx, f.face);
+      } else if (a.aim && Math.abs(a.aim[0]) > 0.1) f.face = sideOf(a.aim[0], f.face);
+      if (dir === 'up') {
         if (f.helpless) return false;
         startMove(s, f, 'uspec');
         return true;
       }
       if (dir === 'down') { startMove(s, f, 'dspec'); return true; }
-      if (dir === 'side' || (dir === 'up' && !air)) {
-        if (a.aim && len2(a.aim[0], a.aim[1]) > 0.1) f.face = Math.atan2(a.aim[0], a.aim[1]);
-        startMove(s, f, 'sspec');
-        return true;
-      }
+      if (dir === 'side') { startMove(s, f, 'sspec'); return true; }
       const nr = nearestRival(s, f);
       if (nr) f.face = aimAt(f, nr.o);
       startMove(s, f, 'nspec');
@@ -560,10 +661,10 @@ function startMove(s, f, id, ax, az) {
   if (!m) return;
   f.st = 'attack'; f.move = m; f.moveId = id; f.mf = 0; f.hitList = [];
   if (id.startsWith('jab')) f.jabWindow = m.s + m.a + m.e + 14;
-  if (id === 'smash') {
+  if (id === 'smash' || id === 'upsmash' || id === 'dsmash') {
     f.chargeMult = 1 + Math.min(f.charge, 60) / 60 * 0.45;
   } else f.chargeMult = 1;
-  if (id !== 'smash') f.charge = 0;
+  if (f.chargeMult === 1) f.charge = 0;
   if (m.lunge) {
     f.vx = Math.sin(f.face) * m.lunge; f.vz = Math.cos(f.face) * m.lunge;
   }
@@ -580,23 +681,17 @@ function advanceMove(s, f, inp) {
     if (m.proj) spawnProjectile(s, f, m.proj);
     if (m.spawn) spawnStruct(s, f, m.spawn);
     if (m.recovery) {
-      let dx = inp.mx, dz = inp.mz;
-      if (len2(dx, dz) < 0.2) {
-        // default: toward stage center
-        dx = -f.x; dz = -f.z;
-      }
-      const l = len2(dx, dz) || 1;
-      f.face = Math.atan2(dx, dz);
-      f.vy = m.recovery.vy; f.vx = (dx / l) * m.recovery.fwd; f.vz = (dz / l) * m.recovery.fwd;
+      // drift with the stick, or toward the stage when it's neutral
+      let dx = Math.abs(inp.mx || 0) > 0.2 ? inp.mx : (Math.abs(f.x) > F.maxX - 1 ? -Math.sign(f.x) : 0);
+      if (dx) f.face = sideOf(dx, f.face);
+      f.vy = m.recovery.vy; f.vx = clamp(dx, -1, 1) * m.recovery.fwd; f.vz = 0;
       f.lx = f.lz = f.ly = 0; f.ground = false; f.helpless = true;
       fx(s, { k: 'upB', who: f.slot });
     }
     if (m.crane) {
       f.lx = f.lz = f.ly = 0; f.helpless = true; f.ground = false;
-      let dx = inp.mx, dz = inp.mz;
-      if (len2(dx, dz) < 0.2) { dx = -f.x; dz = -f.z; }
-      const l = len2(dx, dz) || 1;
-      f.vx = (dx / l) * 3.2; f.vz = (dz / l) * 3.2;
+      let dx = Math.abs(inp.mx || 0) > 0.2 ? inp.mx : (Math.abs(f.x) > F.maxX - 1 ? -Math.sign(f.x) : 0);
+      f.vx = clamp(dx, -1, 1) * 3.2; f.vz = 0;
       fx(s, { k: 'crane', who: f.slot });
     }
     if (m.superMove) doSuper(s, f, m.superMove);
@@ -631,8 +726,10 @@ function advanceMove(s, f, inp) {
     let aim = null;
     for (const a of inp.acts || []) if (a.k === 'atk' || a.k === 'smashStart' || a.k === 'spc') { thr = true; aim = a.aim; }
     if (thr && o) {
-      if (aim && len2(aim[0], aim[1]) > 0.1) f.face = Math.atan2(aim[0], aim[1]);
-      else f.face = Math.atan2(-f.x, -f.z) + Math.PI; // throw toward nearest edge (away from center)
+      const td = (inp.acts || []).find((a) => a.dir && Array.isArray(a.dir));
+      if (td && Math.abs(td.dir[0]) > 0.3) f.face = sideOf(td.dir[0], f.face);
+      else if (aim && Math.abs(aim[0]) > 0.1) f.face = sideOf(aim[0], f.face);
+      else f.face = sideOf(f.x, f.face); // throw toward the nearer edge
       o.grabbedBy = -1; o.st = 'hurt';
       f.grabbing = -1;
       startMove(s, f, 'throw');
@@ -763,6 +860,8 @@ export function knockback(stress, dmg, weight, base, grow) {
 }
 
 function launch(s, o, by, hb, dx, dz, mult, noArmor) {
+  // fights are side-on: knockback goes left or right
+  dx = Math.abs(dx) > 0.05 ? Math.sign(dx) : (by ? Math.sin(by.face) >= 0 ? 1 : -1 : 1); dz = 0;
   let dmg = hb.dmg * mult;
   if (by) {
     if (by.buffs.refin > 0) dmg *= 1.1;
@@ -788,11 +887,12 @@ function launch(s, o, by, hb, dx, dz, mult, noArmor) {
   o.lx = dx * h; o.lz = dz * h; o.ly = Math.max(0, v); o.vy = v < 0 ? v : 0;
   o.vx = 0; o.vz = 0;
   if (v > 0.5) { o.ground = false; o.y += 0.02; }
-  o.hitstun = Math.floor(kb * 0.36);
+  o.hitstun = Math.floor(kb * 0.4);
+  o.diPend = true; o.ffall = false; o.dodged = false;
   o.st = 'hurt'; o.move = null; o.countering = false; o.helpless = false; o.sf = 0;
   if (o.grabbing >= 0) { const g = s.fighters[o.grabbing]; if (g) { g.grabbedBy = -1; g.st = 'air'; } o.grabbing = -1; }
-  o.face = Math.atan2(-dx, -dz);
-  const fr = Math.min(14, 3 + Math.floor(dmg / 2.2));
+  o.face = dx > 0 ? LEFT : RIGHT;
+  const fr = Math.min(16, 4 + Math.floor(dmg / 2));
   o.freeze = fr; if (by) by.freeze = fr;
   if (by) by.stats.biggest = Math.max(by.stats.biggest, kb);
   if (kb > 120) fx(s, { k: 'bigHit', who: by ? by.slot : -1, vic: o.slot, kb });
@@ -1003,7 +1103,7 @@ function itemTable(s) {
 function spawnItem(s, type, x, z) {
   if (x === undefined) {
     x = (rng(s) * 2 - 1) * (F.maxX - 1.5);
-    z = (rng(s) * 2 - 1) * (F.maxZ - 1.5);
+    z = PZ;
   }
   s.items.push({ id: s.nextId++, type, x, y: 6, z, vy: 0, life: 60 * 16 });
   fx(s, { k: 'itemDrop', type, x, z });
@@ -1186,10 +1286,10 @@ function breakTick(s) {
   if (!s.brk) return;
   if (s.brk.id === 'comments' && s.t % 14 === 0) {
     const p = spawnProjectile(s, { slot: -1, team: -1, x: 0, y: 0, z: 0, face: 0 }, 'redpen');
-    p.x = (rng(s) * 2 - 1) * F.maxX; p.z = (rng(s) * 2 - 1) * F.maxZ; p.y = 9; p.vx = 0; p.vz = 0; p.vy = -2;
+    p.x = (rng(s) * 2 - 1) * F.maxX; p.z = PZ; p.y = 9; p.vx = 0; p.vz = 0; p.vy = -2;
   }
   if (s.brk.id === 'signed' && s.t % 24 === 0) {
-    const x = (rng(s) * 2 - 1) * (F.maxX - 1), z = (rng(s) * 2 - 1) * (F.maxZ - 1);
+    const x = (rng(s) * 2 - 1) * (F.maxX - 1), z = PZ;
     s.structs.push({ id: s.nextId++, kind: 'cash', x, y: 7, z, life: 60 * 6 });
   }
 }

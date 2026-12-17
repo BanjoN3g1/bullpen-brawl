@@ -4,19 +4,26 @@
 export const FPS = 60;
 export const DT = 1 / FPS;
 
+// Fights happen side-on on one plane (z = PZ), like a classic platform fighter.
+// The office around it is full 3D scenery.
+export const PZ = 0;
 export const ARENA = {
-  // Main office floor (top surface at y = 0)
+  // Main office floor (top surface at y = 0). Fighters stay on z = PZ; depth is scenery.
   floor: { minX: -11, maxX: 11, minZ: -6.5, maxZ: 6.5 },
-  // One-way platforms: land from above, pass through from below
+  // One-way platforms in the fight plane: land from above, pass through from below
   platforms: [
-    { id: 'table', x: 0, z: 2.6, w: 6.0, d: 1.9, y: 1.0 },   // glass conference table
-    { id: 'island', x: -7.4, z: 3.2, w: 3.0, d: 1.1, y: 1.05 }, // kitchenette island
-    { id: 'copy', x: 7.4, z: 3.0, w: 2.8, d: 1.0, y: 1.0 },   // copy station counter
-    { id: 'lightL', x: -4.0, z: 1.2, w: 3.8, d: 1.2, y: 3.5 },  // hanging light panels
-    { id: 'lightR', x: 4.0, z: 1.2, w: 3.8, d: 1.2, y: 3.5 },
+    { id: 'lightL', x: -4.6, z: PZ, w: 3.8, d: 1.2, y: 2.9 },  // hanging light panels
+    { id: 'lightR', x: 4.6, z: PZ, w: 3.8, d: 1.2, y: 2.9 },
+    { id: 'lightTop', x: 0, z: PZ, w: 3.4, d: 1.2, y: 5.4 },
   ],
-  blast: { out: 9, low: -10, high: 16 }, // distance past the floor edge, fall depth, ceiling
-  spawns: [[-5.5, 0, -0.5], [5.5, 0, -0.5], [-2.5, 0, -3.5], [2.5, 0, -3.5]],
+  // Furniture behind the fight plane (scenery only)
+  decor: [
+    { id: 'table', x: 0, z: 3.4, w: 6.0, d: 1.9, y: 1.0 },
+    { id: 'island', x: -7.4, z: 3.6, w: 3.0, d: 1.1, y: 1.05 },
+    { id: 'copy', x: 7.4, z: 3.5, w: 2.8, d: 1.0, y: 1.0 },
+  ],
+  blast: { out: 6.5, low: -9, high: 14.5 }, // distance past the floor edge, fall depth, ceiling
+  spawns: [[-5, 0, PZ], [5, 0, PZ], [-2, 0, PZ], [2, 0, PZ]],
 };
 
 export const PHYS = {
@@ -31,6 +38,11 @@ export const PHYS = {
   hopV: 8.6,
   doubleJumpV: 11.2,
   launchDrag: 0.972, // per frame, on launch velocity
+  dashSpeed: 8.4,     // initial dash burst
+  dashFrames: 9,
+  jumpSquat: 3,       // frames before leaving the ground; release early for a short hop
+  dodgeSpeed: 9,
+  landLag: 7,         // aerial landing lag
   kbToSpeed: 0.132,
 };
 
@@ -65,6 +77,12 @@ export const CHARS = {
       sspec: { anim: 'throw', s: 10, a: 1, e: 20, proj: 'paper' },
       uspec: { anim: 'upB', s: 4, a: 18, e: 0, recovery: { vy: 15.5, fwd: 6.5 }, hb: [{ f: 0.4, u: 1.0, r: 0.8, dmg: 7, base: 30, grow: 60, ang: 70 }], spawnBar: true, fx: 'bars' },
       dspec: { anim: 'counter', s: 3, a: 26, e: 18, counter: true },
+      utilt: { anim: 'utilt', s: 5, a: 5, e: 12, hb: [{ f: 0.3, u: 2.0, r: 0.8, dmg: 7, base: 24, grow: 92, ang: 86 }], fx: 'zap' },
+      dtilt: { anim: 'dtilt', s: 5, a: 3, e: 10, hb: [{ f: 1.0, u: 0.25, r: 0.55, dmg: 6, base: 16, grow: 60, ang: 22 }], fx: 'zap' },
+      dashatk: { anim: 'dash', s: 6, a: 8, e: 18, lunge: 9, hb: [{ f: 0.8, u: 0.9, r: 0.75, dmg: 9, base: 30, grow: 72, ang: 50 }], fx: 'zap' },
+      dsmash: { anim: 'dsmash', s: 10, a: 5, e: 26, chargeable: true, hb: [{ f: 1.1, u: 0.3, r: 0.75, dmg: 14, base: 30, grow: 96, ang: 24 }, { f: -1.1, u: 0.3, r: 0.75, dmg: 14, base: 30, grow: 96, ang: 24 }], fx: 'zap' },
+      bair: { anim: 'bair', s: 7, a: 4, e: 12, air: true, hb: [{ f: -1.0, u: 0.95, r: 0.75, dmg: 12, base: 28, grow: 96, ang: 38 }], fx: 'zap' },
+      uair: { anim: 'uair', s: 6, a: 5, e: 12, air: true, hb: [{ f: 0.1, u: 2.0, r: 0.85, dmg: 9, base: 24, grow: 86, ang: 88 }], fx: 'zap' },
       grab: { anim: 'grab', s: 5, a: 4, e: 20, grab: true, hb: [{ f: 0.8, u: 1.0, r: 0.6 }] },
       throw: { anim: 'throw', s: 6, a: 2, e: 16, hb: [{ f: 0.8, u: 1.0, r: 1.0, dmg: 9, base: 50, grow: 65, ang: 40 }], fx: 'zap' },
       superm: { anim: 'super', s: 40, a: 1, e: 40, superMove: 'specialEdition' },
@@ -99,6 +117,12 @@ export const CHARS = {
       sspec: { anim: 'build', s: 8, a: 6, e: 14, spawn: 'bridge', hb: [{ f: 2.8, u: 0.5, r: 0.7, dmg: 9, base: 30, grow: 70, ang: 35 }] },
       uspec: { anim: 'crane', s: 6, a: 34, e: 0, crane: { vy: 9.5 }, hb: [{ f: 0.3, u: 2.2, r: 0.8, dmg: 6, base: 30, grow: 50, ang: 80 }], fx: 'crane' },
       dspec: { anim: 'bowl', s: 8, a: 1, e: 14, spawn: 'bowl' },
+      utilt: { anim: 'utilt', s: 5, a: 5, e: 12, hb: [{ f: 0.3, u: 2.0, r: 0.8, dmg: 7.5, base: 24, grow: 92, ang: 86 }], fx: 'steel' },
+      dtilt: { anim: 'dtilt', s: 5, a: 3, e: 10, hb: [{ f: 1.0, u: 0.25, r: 0.55, dmg: 6, base: 16, grow: 60, ang: 22 }], fx: 'steel' },
+      dashatk: { anim: 'dash', s: 6, a: 8, e: 18, lunge: 9, hb: [{ f: 0.8, u: 0.9, r: 0.75, dmg: 9, base: 30, grow: 72, ang: 50 }], fx: 'steel' },
+      dsmash: { anim: 'dsmash', s: 10, a: 5, e: 26, chargeable: true, hb: [{ f: 1.1, u: 0.3, r: 0.75, dmg: 14, base: 30, grow: 96, ang: 24 }, { f: -1.1, u: 0.3, r: 0.75, dmg: 14, base: 30, grow: 96, ang: 24 }], fx: 'steel' },
+      bair: { anim: 'bair', s: 7, a: 4, e: 12, air: true, hb: [{ f: -1.0, u: 0.95, r: 0.75, dmg: 12, base: 28, grow: 96, ang: 38 }], fx: 'steel' },
+      uair: { anim: 'uair', s: 6, a: 5, e: 12, air: true, hb: [{ f: 0.1, u: 2.0, r: 0.85, dmg: 9, base: 24, grow: 86, ang: 88 }], fx: 'steel' },
       grab: { anim: 'grab', s: 5, a: 4, e: 20, grab: true, hb: [{ f: 1.1, u: 1.0, r: 0.7 }] },
       throw: { anim: 'throw', s: 6, a: 2, e: 16, hb: [{ f: 0.8, u: 1.0, r: 1.0, dmg: 9, base: 50, grow: 65, ang: 40 }], fx: 'steel' },
       superm: { anim: 'super', s: 40, a: 1, e: 40, superMove: 'zeroDowntime' },

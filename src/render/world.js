@@ -127,7 +127,10 @@ export function buildWorld(scene) {
   hemi.intensity = 0.95; hemi.groundColor = new Color3(0.42, 0.4, 0.38);
   const sun = new DirectionalLight('sun', new Vector3(0.45, -0.8, -0.6), scene);
   sun.intensity = 0.75; sun.diffuse = new Color3(1, 0.97, 0.9);
-  W.hemi = hemi; W.sun = sun;
+  // key light from the camera side: the windows are behind the fight, so without it everyone is backlit
+  const key = new DirectionalLight('key', new Vector3(-0.3, -0.45, 0.85), scene);
+  key.intensity = 0.55; key.diffuse = new Color3(1, 0.96, 0.9); key.specular = new Color3(0.2, 0.2, 0.2);
+  W.hemi = hemi; W.sun = sun; W.key = key;
   const glow = new GlowLayer('glow', scene, { mainTextureFixedSize: 256, blurKernelSize: 24 });
   glow.intensity = 0.45; W.glow = glow;
 
@@ -178,6 +181,7 @@ export function buildWorld(scene) {
   floorMat.specularColor = new Color3(0.32, 0.3, 0.27); floorMat.specularPower = 28;
   floorMat.emissiveColor = new Color3(0.12, 0.11, 0.1);
   slab.material = floorMat; np(slab);
+  W.shadowReceivers = [slab];
   // floor continues under the back wall and to the side walls (outside the play area, same look)
   for (const [w, d, x, z] of [[fw + 2 * 0.7, 0.7, 0, F.maxZ + 0.35], [0.7, fd, F.maxX + 0.35, 0], [0.7, fd, F.minX - 0.35, 0]]) {
     const ext = MeshBuilder.CreateBox('floorExt', { width: w, height: 0.5, depth: d }, scene);
@@ -254,6 +258,7 @@ export function buildWorld(scene) {
     if (platform) {
       const top = MeshBuilder.CreatePlane('lightTop', { width: w - 0.1, height: d - 0.1 }, scene);
       top.rotation.x = Math.PI / 2; top.position.copyFromFloats(x, y + 0.002, z); top.material = toonMat(scene, '#8d949b', { glow: 0.3 }); np(top);
+      (W.shadowReceivers = W.shadowReceivers || []).push(top);
     }
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const cable = MeshBuilder.CreateCylinder('cable', { height: CEIL - y, diameter: 0.035, tessellation: 5 }, scene);
@@ -345,7 +350,7 @@ export function buildWorld(scene) {
 
   // ---- glass conference table (platform) with black mesh chairs ----
   const glassTop = toonMat(scene, '#bfe8f2', { alpha: 0.55, glow: 0.45, spec: 0.9 });
-  for (const p of ARENA.platforms) {
+  for (const p of ARENA.decor) {
     if (p.id === 'table') {
       box('tableTop', p.w, 0.06, p.d, p.x, p.y - 0.03, p.z, glassTop, 0.03);
       for (const sx of [-1, 1]) {
@@ -442,6 +447,7 @@ export function buildWorld(scene) {
     hemi.intensity = day ? 0.95 : 0.55;
     hemi.diffuse = day ? new Color3(1, 1, 1) : new Color3(0.75, 0.78, 1);
     sun.intensity = day ? 0.75 : 0.15;
+    key.intensity = day ? 0.55 : 0.4;
     shafts.setEnabled(day);
     floorMat.emissiveColor = day ? new Color3(0.12, 0.11, 0.1) : new Color3(0.1, 0.1, 0.13);
     ceilMat.emissiveColor = day ? new Color3(0.35, 0.36, 0.37) : new Color3(0.18, 0.18, 0.22);

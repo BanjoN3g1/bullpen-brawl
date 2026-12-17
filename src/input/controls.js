@@ -1,8 +1,10 @@
-// "Tap or Drag" touch controls, plus keyboard for desktop testing.
-// Tap a button to auto-aim. Drag off a button to aim it yourself.
+// Touch controls for a side-on fighter, plus keyboard for desktop testing.
+// Left thumb: the move stick (up flick = jump, down = drop / fast fall).
+// Right thumb: Attack, Special, Jump, Block. Stick direction + button picks the move,
+// like a classic platform fighter. Hold Attack to charge a smash.
 
 const DRAG_PX = 22;
-const SMASH_HOLD_MS = 200;
+const SMASH_HOLD_MS = 170;
 
 export class Controls {
   constructor(root, renderer, opts = {}) {
@@ -24,21 +26,19 @@ export class Controls {
   build() {
     const el = document.createElement('div');
     el.className = 'controls';
-    // Left hand: move (and flick up to jump) plus block. Right hand: attack, special, jump, super.
     el.innerHTML = `
       <div class="hand-zone left"><em>LEFT THUMB · MOVE</em></div>
       <div class="hand-zone right"><em>RIGHT THUMB · ACT</em></div>
       <div class="stick-zone"></div>
-      <div class="cam-zone"></div>
       <div class="stick-base rest"><div class="stick-knob"></div><b>MOVE</b></div>
-      <button class="cbtn btn-shield" data-b="shield"><span>BLOCK</span><small>tap: grab</small></button>
-      <button class="cbtn btn-attack" data-b="attack"><span>ATTACK</span><small>hold+drag: smash</small><i class="aim"></i></button>
-      <button class="cbtn btn-special" data-b="special"><span>SPECIAL</span><small>drag ↑ ↓ ↔</small><i class="aim"></i></button>
+      <button class="cbtn btn-attack" data-b="attack"><span>ATTACK</span><small>hold: smash</small><i class="aim"></i></button>
+      <button class="cbtn btn-special" data-b="special"><span>SPECIAL</span><i class="aim"></i></button>
       <button class="cbtn btn-jump" data-b="jump"><span>JUMP</span></button>
+      <button class="cbtn btn-shield" data-b="shield"><span>BLOCK</span><small>air: dodge</small></button>
       <button class="cbtn btn-super hidden" data-b="super"><span>SUPER</span></button>
       <div class="coach hidden">
-        <div class="tip l"><b>Left thumb</b>Drag anywhere here to move.<br>Flick up to jump. Block is above.</div>
-        <div class="tip r"><b>Right thumb</b>Tap to hit (auto-aim).<br>Drag a button to aim it.</div>
+        <div class="tip l"><b>Left thumb: move</b>Flick up to jump, hold down to drop through a light or fast fall.</div>
+        <div class="tip r"><b>Right thumb: act</b>Stick direction + Attack or Special picks the move. Hold Attack to charge a smash. Block in the air to dodge.</div>
       </div>
     `;
     this.root.appendChild(el);
@@ -53,43 +53,20 @@ export class Controls {
     zone.addEventListener('touchend', (e) => this.stickEnd(e), { passive: false });
     zone.addEventListener('touchcancel', (e) => this.stickEnd(e), { passive: false });
 
-    const cam = el.querySelector('.cam-zone');
-    cam.addEventListener('touchstart', (e) => {
-      e.preventDefault();
-      const t = e.changedTouches[0];
-      const now = performance.now();
-      if (now - this.lastCamTap < 280) this.r.snapCamera();
-      this.lastCamTap = now;
-      this.camTouch = { id: t.identifier, x: t.clientX, y: t.clientY };
-    }, { passive: false });
-    cam.addEventListener('touchmove', (e) => {
-      e.preventDefault();
-      for (const t of e.changedTouches) if (this.camTouch && t.identifier === this.camTouch.id) {
-        this.r.rotateCamera(t.clientX - this.camTouch.x, t.clientY - this.camTouch.y);
-        this.camTouch.x = t.clientX; this.camTouch.y = t.clientY;
-      }
-    }, { passive: false });
-    const camEnd = (e) => { for (const t of e.changedTouches) if (this.camTouch && t.identifier === this.camTouch.id) this.camTouch = null; };
-    cam.addEventListener('touchend', camEnd); cam.addEventListener('touchcancel', camEnd);
-
     for (const name of ['attack', 'special']) this.bindAimButton(name);
     this.bindHold('jump', () => { this.jumpHeld = true; this.acts.push({ k: 'jump' }); this.buzz(8); }, () => { this.jumpHeld = false; });
-    let shieldStart = 0;
-    this.bindHold('shield', () => { this.shieldHeld = true; shieldStart = performance.now(); }, () => {
-      this.shieldHeld = false;
-      if (performance.now() - shieldStart < 180) this.acts.push({ k: 'grab' });
-    });
+    this.bindHold('shield', () => { this.shieldHeld = true; this.acts.push({ k: 'shield' }); }, () => { this.shieldHeld = false; });
     this.bindHold('super', () => { this.acts.push({ k: 'super' }); this.buzz(40); }, () => {});
 
     // mouse fallback for desktop clicking
     for (const [name, b] of Object.entries(this.buttons)) {
       b.addEventListener('mousedown', (e) => {
         e.preventDefault();
-        if (name === 'attack') this.acts.push({ k: 'atk', aim: null });
-        if (name === 'special') this.acts.push({ k: 'spc', dir: 'n' });
+        if (name === 'attack') this.acts.push(this.atkAct(null));
+        if (name === 'special') this.acts.push({ k: 'spc', dir: this.stickDir() });
         if (name === 'jump') this.acts.push({ k: 'jump' });
         if (name === 'super') this.acts.push({ k: 'super' });
-        if (name === 'shield') this.acts.push({ k: 'grab' });
+        if (name === 'shield') this.acts.push({ k: 'shield' });
       });
     }
   }
@@ -133,19 +110,12 @@ export class Controls {
     const end = (e) => {
       if (!st) return;
       for (const t of e.changedTouches) if (t.identifier === st.id) {
-        const aim = st.drag ? this.screenToWorld(st.dx, -st.dy) : null;
+        const drag = st.drag ? this.norm(st.dx, -st.dy) : null;
         if (name === 'attack') {
           if (st.smash) this.chargeHeld = false;
-          else this.acts.push({ k: 'atk', aim: this.easy ? null : aim });
+          else this.acts.push(this.atkAct(drag));
         } else {
-          let dir = 'n';
-          if (st.drag) {
-            const l = Math.hypot(st.dx, st.dy);
-            if (-st.dy > l * 0.7) dir = 'up';
-            else if (st.dy > l * 0.7) dir = 'down';
-            else dir = 'side';
-          }
-          this.acts.push({ k: 'spc', dir, aim });
+          this.acts.push({ k: 'spc', dir: drag || this.stickDir() });
         }
         st = null;
         b.classList.remove('down');
@@ -155,9 +125,9 @@ export class Controls {
     b.addEventListener('touchend', end); b.addEventListener('touchcancel', end);
     // smash charge check
     const tick = () => {
-      if (st && name === 'attack' && st.drag && !st.smash && performance.now() - st.t > SMASH_HOLD_MS) {
+      if (st && name === 'attack' && !st.smash && performance.now() - st.t > SMASH_HOLD_MS) {
         st.smash = true; this.chargeHeld = true;
-        this.acts.push({ k: 'smashStart', aim: this.screenToWorld(st.dx, -st.dy) });
+        this.acts.push({ k: 'smashStart', dir: st.drag ? this.norm(st.dx, -st.dy) : this.stickDir() });
         this.buzz(20);
         b.classList.add('charging');
       }
@@ -167,6 +137,17 @@ export class Controls {
     tick();
   }
 
+  norm(x, y) { const l = Math.hypot(x, y) || 1; return [x / l, y / l]; }
+  stickDir() {
+    const kd = this.keyDir();
+    if (kd[0] || kd[1]) return kd;
+    return [this.stick.x, this.stick.y];
+  }
+  atkAct(drag) {
+    const dir = drag || this.stickDir();
+    if (this.easy && Math.hypot(dir[0], dir[1]) < 0.5) return { k: 'atk', easy: true };
+    return { k: 'atk', dir };
+  }
   screenToWorld(sx, sy) {
     const yaw = this.r.camYaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
@@ -218,16 +199,11 @@ export class Controls {
       const k = e.key.toLowerCase();
       this.keys.add(k);
       const dir = this.keyDir();
-      const aim = Math.hypot(dir[0], dir[1]) > 0.1 ? this.screenToWorld(dir[0], dir[1]) : null;
       if (k === ' ') { this.acts.push({ k: 'jump' }); this.jumpHeld = true; e.preventDefault(); }
-      if (k === 'j') this.acts.push({ k: 'atk', aim });
-      if (k === 'u') { this.acts.push({ k: 'smashStart', aim }); this.chargeHeld = true; }
-      if (k === 'k') {
-        let d = 'n';
-        if (this.keys.has('w')) d = 'up'; else if (this.keys.has('s')) d = 'down'; else if (this.keys.has('a') || this.keys.has('d')) d = 'side';
-        this.acts.push({ k: 'spc', dir: d, aim });
-      }
-      if (k === 'l') this.shieldHeld = true;
+      if (k === 'j') this.acts.push(this.atkAct(null));
+      if (k === 'u') { this.acts.push({ k: 'smashStart', dir }); this.chargeHeld = true; }
+      if (k === 'k') this.acts.push({ k: 'spc', dir });
+      if (k === 'l') { this.shieldHeld = true; this.acts.push({ k: 'shield' }); }
       if (k === 'h') this.acts.push({ k: 'grab' });
       if (k === 'i') this.acts.push({ k: 'super' });
       if (k === 't') this.acts.push({ k: 'taunt' });
@@ -273,19 +249,8 @@ export class Controls {
     let sx = this.stick.x, sy = this.stick.y;
     const kd = this.keyDir();
     if (kd[0] || kd[1]) { sx = kd[0]; sy = kd[1]; }
-    if (this.keys.has('arrowleft')) this.r.rotateCamera(-6, 0);
-    if (this.keys.has('arrowright')) this.r.rotateCamera(6, 0);
-    let mx = 0, mz = 0;
-    const l = Math.hypot(sx, sy);
-    if (l > 0.18) {
-      const yaw = this.r.camYaw;
-      mx = Math.cos(yaw) * sx + Math.sin(yaw) * sy;
-      mz = -Math.sin(yaw) * sx + Math.cos(yaw) * sy;
-      const ml = Math.hypot(mx, mz);
-      const mag = Math.min(1, l);
-      mx = (mx / ml) * mag; mz = (mz / ml) * mag;
-    }
-    const out = { mx, mz, jump: this.jumpHeld, shield: this.shieldHeld, charge: this.chargeHeld, acts: this.acts };
+    const mx = Math.abs(sx) > 0.18 ? Math.max(-1, Math.min(1, sx)) : 0;
+    const out = { mx, mz: 0, sy, fastfall: sy < -0.65, drop: sy < -0.7, jump: this.jumpHeld, shield: this.shieldHeld, charge: this.chargeHeld, acts: this.acts };
     this.acts = [];
     return out;
   }

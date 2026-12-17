@@ -360,6 +360,8 @@ function updateHud(state, local) {
     if (hud.last[i] === key) return;
     hud.last[i] = key;
     const b = $('.stress b', c);
+    if (s > (hud.prevS?.[i] ?? 0)) { b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); }
+    (hud.prevS = hud.prevS || [])[i] = s;
     b.textContent = s;
     const hue = Math.max(0, 50 - s * 0.35);
     b.style.color = `hsl(${hue}, 95%, ${s > 120 ? 55 : 62}%)`;
