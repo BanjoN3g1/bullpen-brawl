@@ -37,5 +37,22 @@ x=np.clip((uv[:,0]*S).astype(int),0,S-1); y=np.clip((uv[:,1]*S).astype(int),0,S-
 M=np.full((S,S,3),np.nan); M[y,x]=pp
 mask=np.isnan(M[...,0]); idx=ndimage.distance_transform_edt(mask,return_distances=False,return_indices=True)
 M=M[idx[0],idx[1]]
+# dominant bone per vertex -> part label per texel
+skin=j['skins'][0]; names=[j['nodes'][n].get('name','') for n in skin['joints']]
+J=acc(p['attributes']['JOINTS_0']).astype(int); Wt=acc(p['attributes']['WEIGHTS_0'])
+dom=J[np.arange(len(J)),Wt.argmax(1)]
+def part(n):
+    if n.startswith('Left') and any(k in n for k in ('Arm','Hand')): return 1
+    if n.startswith('Right') and any(k in n for k in ('Arm','Hand')): return 2
+    if n in ('Head','neck'): return 3
+    if any(k in n for k in ('UpLeg','Leg','Foot','Toe')): return 4
+    return 0
+plab=np.array([part(names[d]) for d in dom])
+print('names',names); print('counts',np.bincount(plab))
+# a triangle takes the label of its first vertex; shoulders (clavicle bone) count as torso unless far out
+lab_s=np.repeat(plab[I][:,0],len(ws))
+Lm=np.full((S,S),-1,np.int16); Lm[y,x]=lab_s
+Lm=Lm[idx[0],idx[1]]
+np.save('labels.npy',Lm); np.save('extent.npy',P.max(0)-P.min(0))
 np.save('posmap.npy',M.astype(np.float32)); np.save('tex.npy',tex)
 print('axis extents',P.max(0)-P.min(0))

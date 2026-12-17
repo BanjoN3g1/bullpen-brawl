@@ -27,6 +27,49 @@ for c in range(3): out[...,c]=np.where(frames,sk[c]*0.97,out[...,c])
 # also brown-shift mid-dark hair shading
 hair2=(L>=70)&(L<110)&(sat<30)&(h>0.94)
 for c,base in enumerate((150,104,68)): out[...,c]=np.where(hair2,np.clip(base*L/90,0,255),out[...,c])
+# --- wrap the turnaround art onto the body, legs and arms (the mesh is in A-pose, the art has arms down,
+# so arms are mapped along their own axis)
+artB=Image.open('/mnt/project-files/characters/aptr-turnaround.png').convert('RGB')
+KB=5
+AB=np.array(artB.resize((artB.width*KB,artB.height*KB),Image.LANCZOS)).astype(np.float32)
+bgB=np.array([225,229,232],np.float32)
+tone=lambda a: np.where(a>170,170+(a-170)*0.42,a)
+Lm=np.load('labels.npy'); EX=np.load('extent.npy'); PR=M*EX
+def sampB(xi,yi):
+    xi=np.clip(xi*KB,0,AB.shape[1]-1).astype(int); yi=np.clip(yi*KB,0,AB.shape[0]-1).astype(int); return AB[yi,xi]
+hh=PR[...,1]
+ymap=np.interp(hh,[0,1.15,1.66,1.744,2.0],[726,345,172,146,42])
+cx=EX[0]/2; SX=335*0.93
+dxm=PR[...,0]-cx
+Fb=sampB(193+dxm*SX,ymap); Bb=sampB(1150-dxm*SX,ymap)
+wfb=np.clip((PR[...,2]-0.12)/0.08,0,1)[...,None]
+body=((Lm==0)|(Lm==4))&(hh<1.75)
+projb=Fb*wfb+Bb*(1-wfb)
+badb=((np.abs(Fb-bgB).max(2)<7)&(wfb[...,0]>0.5))|((np.abs(Bb-bgB).max(2)<7)&(wfb[...,0]<=0.5))
+mb=(body&~badb)[...,None]
+out=np.where(mb,tone(projb),out)
+ARMS={1:dict(front=((277,180),(286,455)),back=((1063,180),(1058,455)),sgn=1), 2:dict(front=((112,180),(100,455)),back=((1240,180),(1246,455)),sgn=-1)}
+for lab,cfg in ARMS.items():
+    m=(Lm==lab); pts=PR[m]; c=pts.mean(0)
+    u_,s_,vt=np.linalg.svd(pts-c,full_matrices=False); ax=vt[0]
+    if ax[1]>0: ax=-ax
+    rel=PR-c; t=rel@ax; tt=t[m]; t0,t1=np.percentile(tt,0.5),np.percentile(tt,99.5)
+    tn=np.clip((t-t0)/(t1-t0),0,1)
+    perp=np.array([-ax[1],ax[0],0.0]); perp/=np.linalg.norm(perp)
+    if perp[0]*cfg['sgn']<0: perp=-perp           # outward from the body
+    nrm=np.cross(ax,perp); 
+    if nrm[2]<0: nrm=-nrm                           # toward the camera
+    v=rel@perp; d=rel@nrm
+    SA=270*0.9
+    def line(pp,outsign):
+        (xa,ya),(xb,yb)=pp
+        return xa+(xb-xa)*tn+outsign*v*SA, ya+(yb-ya)*tn
+    xf,yf=line(cfg['front'],cfg['sgn']); xb2,yb2=line(cfg['back'],-cfg['sgn'])
+    Fa=sampB(xf,yf); Ba=sampB(xb2,yb2)
+    wa=np.clip(d/0.03+0.5,0,1)[...,None]
+    pa=Fa*wa+Ba*(1-wa)
+    bada=((np.abs(Fa-bgB).max(2)<7)&(wa[...,0]>0.5))|((np.abs(Ba-bgB).max(2)<7)&(wa[...,0]<=0.5))
+    out=np.where((m&~bada)[...,None],tone(pa),out)
 # --- project the turnaround art onto the head: front view on the front half, back view on the back half
 art=Image.open('/mnt/project-files/characters/aptr-turnaround.png').convert('RGB')
 K=6
