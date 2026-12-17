@@ -252,3 +252,38 @@ button { font-family: var(--font); cursor: pointer; }
 .bigtext.go { font-size: 120px; -webkit-text-stroke: 3px #0a0d14; }
 .bigtext .ko { font-size: 84px; -webkit-text-stroke: 2px #0a0d14; }
 .debrief .back-btn { color: #111827; border-color: rgba(17,24,39,.35); }
+
+/* v0.5: roster row scrolls sideways so locked slots fit */
+.badges { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; -webkit-overflow-scrolling: touch; }
+.badge { flex: 0 0 21%; min-width: 0; }
+.badge.locked { flex: 0 0 11.5%; padding: 14px 6px 8px; }
+.badge.locked .photo { aspect-ratio: 1/1; font-size: 26px; }
+.badge.locked .stamp { font-size: 9px; }
+.badge.locked .btitle { font-size: 9px; }
+.file-btn { display: block; margin-top: 6px; text-align: center; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #fff; background: var(--blue); border-radius: 8px; padding: 6px 4px; }
+/* personnel file: 3D viewer */
+.screen.dossier { background: linear-gradient(90deg, rgba(10,16,28,.82) 0%, rgba(10,16,28,.55) 38%, rgba(10,16,28,0) 60%); padding: 0; align-items: stretch; justify-content: stretch; overflow: hidden; }
+.dz { display: flex; width: 100%; height: 100%; }
+.dz-card { flex: 0 0 min(41%, 380px); overflow-y: auto; padding: max(10px, env(safe-area-inset-top)) 14px 14px max(14px, env(safe-area-inset-left)); color: #fff; -webkit-overflow-scrolling: touch; }
+.dz-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.dz-nav button { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.3); border-radius: 10px; width: 44px; height: 38px; font-size: 20px; font-weight: 900; margin-left: 6px; }
+.dz-name { font: italic 900 44px/1 Impact, 'Arial Black', sans-serif; letter-spacing: .02em; text-shadow: 0 3px 0 rgba(0,0,0,.4); }
+.dz-name small { display: block; font: 800 13px/1.3 var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--yellow, #ffd23f); margin-top: 4px; text-shadow: none; }
+.dz-bio { font-size: 13px; line-height: 1.4; margin: 8px 0; color: #dfe7f1; }
+.dz-card .stats div { display: flex; align-items: center; gap: 8px; font-size: 11px; margin: 3px 0; }
+.dz-card .stats span { flex: 0 0 62px; color: #b8c4d2; font-weight: 700; }
+.dz-card .stats i { display: block; height: 7px; border-radius: 4px; background: linear-gradient(90deg, #ffd23f, #ff8a3d); }
+.dz-passive { font-size: 12px; line-height: 1.4; background: rgba(255,210,63,.14); border-left: 3px solid #ffd23f; padding: 7px 9px; border-radius: 6px; margin: 9px 0; }
+.dz-passive b { color: #ffd23f; text-transform: uppercase; letter-spacing: .05em; margin-right: 4px; }
+.dz-powers { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.dz-power { text-align: left; background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.22); border-radius: 10px; padding: 7px 9px; font-family: var(--font); min-height: 44px; }
+.dz-power.on { background: rgba(255,210,63,.25); border-color: #ffd23f; }
+.dz-power em { display: block; font-style: normal; font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #9fb3c8; }
+.dz-power b { display: block; font-size: 14px; }
+.dz-power span { display: block; font-size: 11px; line-height: 1.3; color: #cfd9e4; margin-top: 2px; }
+.dz-card .quote { color: #dfe7f1; margin: 10px 0 6px; }
+.dz-locked { display: flex; flex-wrap: wrap; gap: 6px; }
+.dz-locked span { font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #9fb3c8; border: 1px dashed rgba(255,255,255,.3); border-radius: 999px; padding: 4px 9px; }
+.dz-stage { flex: 1; position: relative; touch-action: none; cursor: grab; }
+.dz-now { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 16px; font: italic 900 22px/1 Impact, 'Arial Black', sans-serif; color: #fff; text-shadow: 0 2px 0 rgba(0,0,0,.5); letter-spacing: .03em; }
+.dz-hint { position: absolute; bottom: 12px; right: 16px; font-size: 11px; font-weight: 700; color: rgba(255,255,255,.8); text-shadow: 0 1px 2px rgba(0,0,0,.6); }

@@ -1,9 +1,9 @@
 import './style.css';
 import { Renderer } from './render/renderer.js';
 import { Controls } from './input/controls.js';
-import { createMatch, step } from './sim/sim.js';
+import { createMatch, step, demoMove } from './sim/sim.js';
 import { botInput } from './sim/bot.js';
-import { CHARS, ITEMS, CONDITIONS, BREAKS } from './sim/data.js';
+import { CHARS, ITEMS, CONDITIONS, BREAKS, DOSSIER, ROSTER, LOCKED } from './sim/data.js';
 import { Host, Client, makeCode } from './net/net.js';
 import { initAudio, sfx, startMusic, stopMusic, musicIntense } from './ui/sound.js';
 
@@ -25,7 +25,7 @@ const store = {
 
 const BOT_NAMES = { 1: 'Summer Intern', 2: 'Associate', 3: 'MD' };
 const TEAM_COLORS = ['#ff4d5a', '#2f86e0', '#3fc46b', '#ffb020'];
-const ART = { SBH: 'art/sbh.jpg', AGR: 'art/agr.jpg' };
+const ART = { SBH: 'art/sbh.jpg', AGR: 'art/agr.jpg', APTR: 'art/aptr.jpg' };
 
 let renderer = null;
 let controls = null;
@@ -78,6 +78,7 @@ function inbox() {
       <button class="mail unread" id="m-quick"><b>Quick Match</b><span>1 vs 1 against a bot. Fastest way to fight.</span><em>now</em></button>
       <button class="mail unread" id="m-team"><b>Deal Team 2 vs 2</b><span>You and a bot teammate against two bots.</span><em>now</em></button>
       <button class="mail unread" id="m-online"><b>Play with Friends</b><span>Create a room or join with a 4-letter code.</span><em>now</em></button>
+      <button class="mail" id="m-files"><b>Personnel Files</b><span>See every fighter in 3D: spin, zoom, and try their powers.</span><em>HR</em></button>
       <button class="mail" id="m-how"><b>How to Play</b><span>Tap or Drag controls in 20 seconds.</span><em>FYI</em></button>
       <button class="mail" id="m-set"><b>Settings</b><span>Easy mode: ${store.easy ? 'ON' : 'off'} · Bot level: ${BOT_NAMES[store.bot]}</span><em></em></button>
     </div>`, 'menu');
@@ -85,6 +86,7 @@ function inbox() {
   $('#m-quick', el).onclick = () => staffing({ mode: '1v1' });
   $('#m-team', el).onclick = () => staffing({ mode: '2v2' });
   $('#m-online', el).onclick = () => onlineMenu();
+  $('#m-files', el).onclick = () => dossier(store.char, inbox);
   $('#m-how', el).onclick = () => howTo();
   $('#m-set', el).onclick = () => settings();
 }
@@ -131,6 +133,7 @@ function badge(id, picked, locked) {
     <div class="btitle">${c.title}</div>
     <div class="stats">${Object.entries(c.stats).map(([k, v]) => `<div><span>${k}</span><i style="width:${v * 10}%"></i></div>`).join('')}</div>
     ${picked ? '<div class="stamp">STAFFED</div>' : ''}
+    <span class="file-btn" data-file="${id}">View 3D file</span>
   </button>`;
 }
 
@@ -141,7 +144,7 @@ function staffing(opt) {
     const el = screen(`
       <div class="staffing">
         <div class="st-head"><button class="back" id="back">‹ Inbox</button><b>Staffing</b><span>${opt.mode === '2v2' ? 'Deal Team 2 vs 2' : 'Quick Match 1 vs 1'}</span></div>
-        <div class="badges">${badge('SBH', pick === 'SBH')}${badge('AGR', pick === 'AGR')}${badge('APTR', false, true)}${badge('RHLL', false, true)}</div>
+        <div class="badges">${ROSTER.map((c) => badge(c, pick === c)).join('')}${LOCKED.map((c) => badge(c, false, true)).join('')}</div>
         <div class="st-foot">
           <div class="seg" id="room"><button data-d="1" class="${day ? 'on' : ''}">Book: Daytime floor</button><button data-d="0" class="${!day ? 'on' : ''}">Late night</button></div>
           <button class="big-btn" id="go">FIGHT</button>
@@ -149,10 +152,11 @@ function staffing(opt) {
         <p class="quote">“${CHARS[pick].lines.select}”</p>
       </div>`, 'menu');
     el.querySelectorAll('.badge[data-c]').forEach((b) => (b.onclick = () => { pick = b.dataset.c; store.char = pick; sfx.pickup(); draw(); }));
+    el.querySelectorAll('[data-file]').forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); sfx.pickup(); dossier(b.dataset.file, () => staffing(opt)); }));
     el.querySelectorAll('#room button').forEach((b) => (b.onclick = () => { day = b.dataset.d === '1'; draw(); }));
     $('#back', el).onclick = inbox;
     $('#go', el).onclick = () => {
-      const other = pick === 'SBH' ? 'AGR' : 'SBH';
+      const rest = ROSTER.filter((c) => c !== pick); const other = rest[(Math.random() * rest.length) | 0];
       const lvl = store.bot;
       let players;
       if (opt.mode === '2v2') {
@@ -167,6 +171,79 @@ function staffing(opt) {
     };
   };
   draw();
+}
+
+// ---------------------------------------------------------------- personnel file (3D viewer)
+const POWER_ROWS = [['nspec', 'Special'], ['sspec', 'Side special'], ['uspec', 'Up special'], ['dspec', 'Down special'], ['smash', 'Smash'], ['superm', 'Super']];
+function dossier(id, back) {
+  ensureRenderer();
+  if (!ROSTER.includes(id)) id = ROSTER[0];
+  const c = CHARS[id], d = DOSSIER[id];
+  const state = createMatch({ players: [{ char: id, name: id, team: 0 }, { char: id === 'AGR' ? 'SBH' : 'AGR', name: '', team: 1 }], mode: '1v1', day: true });
+  state.sandbox = true; state.phase = 'fight';
+  const f = state.fighters[0], o = state.fighters[1];
+  f.x = 0; f.y = 0; f.face = Math.PI / 2; f.inv = 0;
+  o.st = 'out'; o.lives = 0; o.x = 80; o.y = -60;
+  const view = { yaw: 0.45, pitch: 0.1, dist: 4.6, x: 0, y: 1.1, off: 1.55 };
+  const demo = ['nspec', 'jab1', 'sspec', 'smash', 'dspec', 'fair', 'uspec', 'superm'];
+  let next = 110, di = 0, queued = null;
+  const viewer = {
+    tick(s) {
+      const idle = (f.st === 'idle' || f.st === 'walk') && f.ground;
+      if (idle && Math.abs(f.x) > 0.02) { f.x *= 0.9; }
+      if (queued && (idle || f.st === 'air')) { play(queued); queued = null; next = s.t + 200; }
+      else if (idle && s.t >= next) { play(demo[di++ % demo.length]); next = s.t + 170; }
+      // the camera tracks the fighter, pushed aside so the model sits clear of the file card
+      const rx = Math.cos(view.yaw), k = view.off * view.dist / 4.4;
+      view.x += (f.x - rx * k - view.x) * 0.12; view.y += (Math.max(1.1, f.y + 1.1) - view.y) * 0.1;
+    },
+  };
+  const play = (mv) => {
+    if (Math.abs(f.x) > 3) f.x = 0;
+    f.face = Math.PI / 2; demoMove(state, f, mv);
+    const names = { nspec: c.nspecName, sspec: c.sspecName, uspec: c.uspecName, dspec: c.dspecName, smash: c.smashName, superm: c.superName };
+    const lab = $('#dz-now'); if (lab) lab.textContent = names[mv] || 'Combo';
+    document.querySelectorAll('.dz-power').forEach((b) => b.classList.toggle('on', b.dataset.m === mv));
+  };
+  game = { state, local: 0, mode: 'local', demo: true, viewer, acc: 0, last: performance.now(), ended: true, mems: [{}, {}] };
+  if (hud) { hud.root.remove(); hud = null; }
+  renderer.setupFighters(state);
+  renderer.viewer = view;
+  controls.show(false);
+  const i = ROSTER.indexOf(id);
+  const el = screen(`
+    <div class="dz">
+      <div class="dz-card">
+        <div class="dz-head"><button class="back" id="back">‹ Back</button><div class="dz-nav"><button id="prev">‹</button><button id="nextc">›</button></div></div>
+        <div class="dz-name">${c.name}<small>${esc(c.title)}</small></div>
+        <p class="dz-bio">${esc(d.bio)}</p>
+        <div class="stats">${Object.entries(c.stats).map(([k, v]) => `<div><span>${k}</span><i style="width:${v * 10}%"></i></div>`).join('')}</div>
+        <div class="dz-passive"><b>${esc(d.passive[0])}</b> ${esc(d.passive[1])}</div>
+        <div class="dz-powers">${POWER_ROWS.map(([m, lab]) => `<button class="dz-power" data-m="${m}"><em>${lab}</em><b>${esc(m === 'smash' ? c.smashName : m === 'superm' ? c.superName : c[m + 'Name'])}</b><span>${esc(d.powers[m])}</span></button>`).join('')}</div>
+        <p class="quote">“${esc(c.lines.select)}”</p>
+        <div class="dz-locked">${LOCKED.map((x) => `<span>${x} · locked</span>`).join('')}</div>
+      </div>
+      <div class="dz-stage" id="dz-stage"><div class="dz-now" id="dz-now">Drag to spin · pinch to zoom</div><div class="dz-hint">Tap a power to see it</div></div>
+    </div>`, 'dossier');
+  const leave = () => { renderer.viewer = null; game = null; back(); };
+  $('#back', el).onclick = leave;
+  $('#prev', el).onclick = () => { renderer.viewer = null; game = null; dossier(ROSTER[(i + ROSTER.length - 1) % ROSTER.length], back); };
+  $('#nextc', el).onclick = () => { renderer.viewer = null; game = null; dossier(ROSTER[(i + 1) % ROSTER.length], back); };
+  el.querySelectorAll('.dz-power').forEach((b) => (b.onclick = () => { initAudio(); queued = b.dataset.m; }));
+  // spin with one finger or the mouse, zoom with two fingers or the wheel
+  const st = $('#dz-stage', el), pts = new Map();
+  let pinch = 0;
+  const clampV = () => { view.pitch = Math.max(-0.25, Math.min(1.2, view.pitch)); view.dist = Math.max(1.6, Math.min(9, view.dist)); };
+  st.onpointerdown = (e) => { st.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; };
+  st.onpointermove = (e) => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    if (pts.size === 1) { view.yaw -= (e.clientX - p[0]) * 0.011; view.pitch += (e.clientY - p[1]) * 0.007; }
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; const dd = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) view.dist *= pinch / dd; pinch = dd; }
+    clampV();
+  };
+  st.onpointerup = st.onpointercancel = (e) => { pts.delete(e.pointerId); pinch = 0; };
+  st.onwheel = (e) => { e.preventDefault(); view.dist *= e.deltaY > 0 ? 1.1 : 0.9; clampV(); };
 }
 
 // ---------------------------------------------------------------- online
@@ -215,7 +292,7 @@ function hostLobby() {
         <div class="plist">${players.map((p, i) => `<div class="pl"><i style="background:${TEAM_COLORS[teamOf(i, teamMode)]}"></i>${esc(p.name)} <b>${p.char}</b></div>`).join('')}</div>
         <div class="seg" id="tm"><button data-m="1v1" class="${teamMode === '1v1' ? 'on' : ''}">Free for all</button><button data-m="2v2" class="${teamMode === '2v2' ? 'on' : ''}">2 vs 2</button></div>
         <label class="row"><span>Fill empty spots with bots</span><input type="checkbox" id="fill" ${fillBots ? 'checked' : ''}></label>
-        <div class="seg" id="mine">${['SBH', 'AGR'].map((c) => `<button data-c="${c}" class="${store.char === c ? 'on' : ''}">I'm ${c}</button>`).join('')}</div>
+        <div class="seg" id="mine">${ROSTER.map((c) => `<button data-c="${c}" class="${store.char === c ? 'on' : ''}">I'm ${c}</button>`).join('')}</div>
         <button class="big-btn" id="start" ${players.length < 2 && !fillBots ? 'disabled' : ''}>START</button>
         <button class="back-btn" id="back">‹ Close room</button>
       </div>`, 'menu');
@@ -227,7 +304,7 @@ function hostLobby() {
     $('#start', el).onclick = () => {
       const plist = [{ char: store.char, name: store.name, conn: null }, ...host.conns.map((c) => ({ char: c.char, name: c.name, conn: c }))];
       const want = teamMode === '2v2' ? 4 : Math.max(2, plist.length);
-      while (fillBots && plist.length < want) plist.push({ char: plist.length % 2 ? 'AGR' : 'SBH', name: 'Bot ' + BOT_NAMES[store.bot], bot: store.bot });
+      while (fillBots && plist.length < want) plist.push({ char: ROSTER[plist.length % ROSTER.length], name: 'Bot ' + BOT_NAMES[store.bot], bot: store.bot });
       const players = plist.map((p, i) => ({ char: p.char, name: p.name, team: teamOf(i, teamMode), bot: p.bot || 0, conn: p.conn }));
       startHost({ players, mode: teamMode === '2v2' ? '2v2' : '1v1', day: true }, host);
     };
@@ -253,7 +330,7 @@ function clientLobby(code) {
       <div class="panel lobby">
         <h2>Room <span class="code">${code}</span></h2>
         <p class="small">${status}</p>
-        <div class="seg" id="mine">${['SBH', 'AGR'].map((c) => `<button data-c="${c}" class="${store.char === c ? 'on' : ''}">I'm ${c}</button>`).join('')}</div>
+        <div class="seg" id="mine">${ROSTER.map((c) => `<button data-c="${c}" class="${store.char === c ? 'on' : ''}">I'm ${c}</button>`).join('')}</div>
         <button class="back-btn" id="back">‹ Leave</button>
       </div>`, 'menu');
     el.querySelectorAll('#mine button').forEach((b) => (b.onclick = () => { store.char = b.dataset.c; client.send({ t: 'pick', char: store.char }); draw(); }));
@@ -316,6 +393,7 @@ function loop() {
         if (g.mode === 'host' && g.conns[i]) return g.host.takeInput(g.conns[i]);
         return null;
       });
+      if (g.viewer) g.viewer.tick(g.state);
       step(g.state, inputs);
       if (g.mode === 'host' && g.state.t % 2 === 0) g.host.broadcast({ t: 'snap', s: g.state });
     }
@@ -460,10 +538,13 @@ function onFx(e, state) {
     case 'super': sfx.super(); bigText(`<div class="super-name">${esc(e.name)}</div>`, 'super', 1200); break;
     case 'specialEdition': break;
     case 'headline': {
+      if (e.kind === 'beat') headline('APTR BEATS CONSENSUS', `${nm(e.vic)} missed the print.`);
       if (e.kind === 'publish') headline(`EXCLUSIVE: ${nm(e.vic)} EXPOSED`, 'SBH followed up three times. The story is out.');
       else headline(`SPECIAL EDITION: ${nm(e.vic)} SENT PACKING`, 'One thing about me: I always follow up.');
       break;
     }
+    case 'earningsCall': bigText('<div class="super-name">EARNINGS CALL</div>', 'super', 1400); headline('BEAT AND RAISE', 'APTR dialed everyone in. Guidance raised.'); break;
+    case 'beatReady': if (e.who === local) toast('<b>Beat Streak ready.</b> Dual Laptop Slam powered up', 'gold'); break;
     case 'zeroDowntime': bigText('<div class="super-name">ZERO-DOWNTIME DEPLOYMENT</div>', 'super', 1400); break;
     case 'pickup': {
       const it = ITEMS[e.type];
@@ -489,7 +570,7 @@ function onFx(e, state) {
     case 'vpsave': bigText(`<div class="ko-sub">VP IN THE BACKUP SAVED ${nm(e.who)}</div>`, 'kotext', 1400); sfx.pickup(); break;
     case 'topBucket': if (e.who === local) toast('<b>Top bucket.</b> Everyone is coming for you', 'gold'); break;
     case 'bounty': toast(`${nm(e.who)} took down the top bucket. Full super!`, 'gold'); break;
-    case 'counter': toast(`<b>Quick follow-up.</b>`); sfx.zap(); break;
+    case 'counter': toast(state.fighters[e.who]?.char === 'APTR' ? '<b>Fair enough.</b>' : '<b>Quick follow-up.</b>'); sfx.zap(); break;
     case 'shieldbreak': sfx.bad(); break;
     case 'cash': if (e.who === local) sfx.cash(); break;
     case 'candy': if (e.who === local) sfx.pickup(); break;

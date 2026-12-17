@@ -4,7 +4,7 @@
 import { Quaternion } from './bjs.js';
 
 const DB = {};
-const FILES = { SBH: 'anim/sbh.json', AGR: 'anim/agr.json' };
+const FILES = { SBH: 'anim/sbh.json', AGR: 'anim/agr.json', APTR: 'anim/sbh.json' }; // APTR shares SBH's skeleton
 
 function b64bytes(s) {
   const bin = atob(s); const u8 = new Uint8Array(bin.length);

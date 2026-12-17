@@ -14,6 +14,7 @@ const TEAM_COLORS = ['#ff4d5a', '#2f86e0', '#3fc46b', '#ffb020'];
 
 const EXT = [0.3, 0.3, 0.35, 0.35];
 
+const POWER_COL = { SBH: '#ffe14a', AGR: '#33d6e8', APTR: '#35e08a' };
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -106,6 +107,16 @@ export class Renderer {
     // frame-time watchdog: drop the expensive extras on slow phones
     this.slowFrames = 0;
   }
+  // darken the room while a super winds up
+  updateDim(dt) {
+    this.superDim = Math.max(0, (this.superDim || 0) - dt * 3.5);
+    if (!this.dimEl) {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;background:radial-gradient(circle at 50% 55%, rgba(6,8,20,0.15) 0%, rgba(6,8,20,0.85) 70%)';
+      el.style.zIndex = '1'; (this.canvas.parentElement || document.body).appendChild(el); this.dimEl = el;
+    }
+    this.dimEl.style.opacity = String(Math.min(1, this.superDim));
+  }
   screenFlash(col = '#fff', ms = 160) {
     const el = this.flashEl; if (!el) return;
     el.style.transition = 'none'; el.style.background = col; el.style.opacity = '0.4';
@@ -195,13 +206,21 @@ export class Renderer {
       if (f.buffs.speed > 0 && Math.random() < 0.3) this.burst(f.x, f.y + 0.2, f.z, 1, '#8b5a2b', 1.5, 0.6, 18, -1);
       if (f.buffs.pto > 0 && Math.random() < 0.5) this.burst(f.x, f.y + 1, f.z, 1, '#ffffff', 3, 0.7, 18, 0);
       if (state.buckets.top === f.slot && Math.random() < 0.25) this.burst(f.x, f.y + 1.9, f.z, 1, '#ffd23f', 1.5, 0.6, 24, -3);
-      if (f.st === 'charge' && Math.random() < 0.6) this.burst(f.x, f.y + 1.2, f.z, 1, f.char === 'SBH' ? '#ffe14a' : '#33d6e8', 3, 0.6, 14, 0);
+      const pc = POWER_COL[f.char] || '#ffffff';
+      if (f.st === 'charge') { this.fx.aura(f.x, f.y, f.z, pc, 1.2); if (Math.random() < 0.25) this.fx.spawn(f.x, f.y + 1.1, f.z - 0.2, { tex: 'ring', col: pc, size: 2.6, grow: -0.85, life: 12, alpha: 0.7 }); if (f.char === 'SBH' && Math.random() < 0.3) this.fx.lightning(f.x, f.y + 1.2, f.x + (Math.random() - 0.5) * 2.4, f.y + Math.random() * 2.4, PZ - 0.1, pc, 0.22, 6); }
+      if (f.meter >= 100 && f.st !== 'dead' && f.st !== 'out' && Math.random() < 0.7) this.fx.aura(f.x, f.y, f.z, pc, 1);
+      if (f.st === 'attack' && f.moveId === 'superm' && f.move && f.mf < f.move.s) {
+        this.fx.aura(f.x, f.y, f.z, pc, 1.6); this.fx.aura(f.x, f.y, f.z, '#ffffff', 1);
+        if (f.mf % 6 === 0) this.fx.spawn(f.x, f.y + 1.1, f.z - 0.2, { tex: 'ring', col: pc, size: 5, grow: -0.9, life: 14, alpha: 0.8 });
+        if (f.char === 'SBH' && f.mf % 3 === 0) this.fx.lightning(f.x, f.y + 1.3, f.x + (Math.random() - 0.5) * 5, f.y + Math.random() * 4.5, PZ - 0.1, pc, 0.3, 7);
+        if (!this.viewer) { this.punch = Math.max(this.punch, 0.6); this.punchX = f.x; this.punchY = f.y + 1.1; } this.superDim = this.viewer ? 0.45 : 1;
+      }
       if (f.st === 'dizzy' && Math.random() < 0.3) this.burst(f.x, f.y + 2, f.z, 1, '#ffe14a', 1, 0.6, 20, -1);
     });
 
     this.syncEntities(state);
     this.handleFx(state);
-    this.updateParticles(dt);
+    this.updateParticles(dt); this.updateDim(dt);
     this.updateCamera(state, dt);
     this.scene.render();
   }
@@ -214,7 +233,14 @@ export class Renderer {
       let m = this.meshes.get(key);
       if (!m) { m = this.makeProjectile(p); this.meshes.set(key, m); }
       m.position.copyFromFloats(p.x, p.y, p.z);
-      m.rotation.y += 0.3; m.rotation.x += 0.15;
+      if (p.kind === 'take') { m.scaling.setAll(p.r * 2.6); m.rotation.set(0, 0, Math.sin(t * 9 + p.id) * 0.15); }
+      else if (p.kind === 'notif') { m.rotation.y = Math.sin(t * 30) * 0.25; }
+      else { m.rotation.y += 0.3; m.rotation.x += 0.15; }
+      // glowing wake behind every projectile
+      const tc = { formula: '#ffe14a', paper: '#fff6c2', notif: p.second ? '#7fb6ff' : '#35e08a', take: '#35e08a', pulse: '#33d6e8', redpen: '#e02424' }[p.kind] || '#ffffff';
+      this.fx.spawn(p.x, p.y, p.z + 0.05, { tex: 'soft', col: tc, size: (p.r || 0.3) * 1.7, life: 12, alpha: 0.6, grow: -0.7 });
+      if (p.kind === 'formula' && Math.random() < 0.35) this.fx.lightning(p.x, p.y, p.x + (Math.random() - 0.5) * 1.4, p.y + (Math.random() - 0.5) * 1.4, PZ, '#ffe14a', 0.16, 5);
+      if (p.kind === 'notif' && Math.random() < 0.3) this.fx.spawn(p.x, p.y, p.z, { tex: 'ring', col: tc, size: 0.3, grow: 3, life: 12, alpha: 0.7 });
     }
     for (const it of state.items) {
       const key = 'i' + it.id; live.add(key);
@@ -282,6 +308,13 @@ export class Renderer {
       m = MeshBuilder.CreateCylinder('paperRoll', { height: 0.7, diameter: 0.25, tessellation: 8 }, sc);
       m.rotation.z = Math.PI / 2; m.material = toonMat(sc, '#f2efe6', { glow: 0.5 });
       const zap = MeshBuilder.CreateTorus('zap', { diameter: 0.6, thickness: 0.05 }, sc); zap.parent = m; zap.material = toonMat(sc, '#ffe14a', { glow: 1.5 });
+    } else if (p.kind === 'notif') {
+      m = MeshBuilder.CreateBox('notif', { width: 0.22, height: 0.4, depth: 0.04 }, sc); m.material = toonMat(sc, '#15171a', { glow: 0.2 }); m.rotation.z = -0.35;
+      const scr = MeshBuilder.CreatePlane('notifScr', { width: 0.18, height: 0.34, sideOrientation: 2 }, sc); scr.parent = m; scr.position.z = -0.03; scr.material = toonMat(sc, p.second ? '#7fb6ff' : '#35e08a', { glow: 1.6 });
+    } else if (p.kind === 'take') {
+      m = MeshBuilder.CreatePlane('take', { size: 1, sideOrientation: 2 }, sc);
+      const tm = new StandardMaterial('takeMat', sc); tm.disableLighting = true; tm.emissiveColor = Color3.FromHexString('#35e08a'); tm.diffuseTexture = this.fx.tex.bubble; tm.opacityTexture = this.fx.tex.bubble; tm.backFaceCulling = false;
+      m.material = tm;
     } else if (p.kind === 'pulse') {
       m = MeshBuilder.CreateSphere('pulse', { diameter: 0.4, segments: 6 }, sc); m.material = toonMat(sc, '#33d6e8', { glow: 1.6 });
     } else if (p.kind === 'pitchbook') {
@@ -418,10 +451,20 @@ export class Renderer {
       const f = e.who >= 0 ? state.fighters[e.who] : null;
       switch (e.k) {
         case 'hit': {
-          const col = { zap: '#ffe14a', news: '#ffffff', cells: '#9cf7ff', ping: '#33d6e8', tape: '#ffd23f', steel: '#ff8a3d', column: '#c9ccd1', packets: '#33d6e8', formula: '#ffe14a', paper: '#ffffff', pulse: '#33d6e8', redpen: '#e02424', pitchbook: '#4a7bd4' }[e.style] || '#ffffff';
+          const col = { zap: '#ffe14a', news: '#ffffff', cells: '#9cf7ff', ping: '#33d6e8', tape: '#ffd23f', steel: '#ff8a3d', column: '#c9ccd1', packets: '#33d6e8', formula: '#ffe14a', paper: '#ffffff', notif: '#35e08a', take: '#35e08a', feed: '#35e08a', candle: '#35e08a', pulse: '#33d6e8', redpen: '#e02424', pitchbook: '#4a7bd4' }[e.style] || '#ffffff';
           const vic = state.fighters[e.vic];
           const dirX = f && vic ? Math.sign(vic.x - f.x) : 0;
           this.fx.hit(e.x, e.y, PZ, col, e.dmg, dirX);
+          // each fighter's power shows in the hit itself
+          if (f && vic && e.dmg >= 5) {
+            const hy = f.y + 1.25, hx = f.x + Math.sin(f.face) * 0.5;
+            if (e.style === 'zap' || e.style === 'formula' || e.style === 'cells') { this.fx.lightning(hx, hy, e.x, e.y, PZ - 0.1, '#ffe14a', 0.35 + e.dmg * 0.02); this.fx.glyphs(e.x, e.y, PZ, ['gSum', 'gBolt'], '#fff3a0', 2 + (e.dmg > 10 ? 2 : 0), 4, 0.45); }
+            else if (e.style === 'news' || e.style === 'paper') this.fx.glyphs(e.x, e.y, PZ, ['gQ', 'gBang'], '#ffffff', 5, 5, 0.6);
+            else if (e.style === 'steel' || e.style === 'column') { this.fx.shockwave(e.x, e.y, PZ, '#ff8a3d', 0.8 + e.dmg * 0.05, 16); }
+            else if (e.style === 'ping' || e.style === 'packets' || e.style === 'pulse') this.fx.glyphs(e.x, e.y, PZ, f.char === 'APTR' ? ['gOne', 'gBang'] : ['gNode'], f.char === 'APTR' ? '#35e08a' : '#7fe9f5', 3, 4, 0.45);
+            else if (e.style === 'notif' || e.style === 'take' || e.style === 'feed') this.fx.glyphs(e.x, e.y, PZ, ['gOne', 'gHash', 'gBang'], '#35e08a', 4, 5, 0.5);
+            else if (e.style === 'candle') { this.fx.candleRise(e.x, e.y - 0.6, PZ, '#35e08a', 1.6 + e.dmg * 0.06, 8); this.fx.glyphs(e.x, e.y, PZ, ['gUp', 'gDollar'], '#35e08a', 4, 5, 0.5, 3); }
+          }
           this.shake = Math.max(this.shake, Math.min(0.55, 0.08 + e.dmg / 28));
           if (e.dmg >= 13) { this.punch = Math.max(this.punch, 0.55); this.punchX = e.x; this.punchY = e.y; }
           break;
@@ -457,9 +500,25 @@ export class Renderer {
         case 'land': if (f) { this.fx.dust(f.x, f.y, f.z, 1, e.hard ? 4 : 2, e.hard ? 1.2 : 0.8); this.fx.dust(f.x, f.y, f.z, -1, e.hard ? 4 : 2, e.hard ? 1.2 : 0.8); const r = this.rigs[e.who]; if (r) r.landT = 0.12; } break;
         case 'block': this.fx.block(e.x, e.y, PZ); break;
         case 'shieldbreak': if (f) this.burst(f.x, f.y + 1, f.z, 24, '#ffe14a', 8, 1.2); break;
-        case 'counter': this.burst(e.x, e.y, e.z, 18, '#ffe14a', 8, 1.2); this.shake = 0.4; break;
-        case 'specialEdition': this.shake = 1.0; if (f) this.burst(f.x, f.y + 1, f.z, 50, '#ffe14a', 14, 1.5, 50, 0); break;
-        case 'zeroDowntime': this.shake = 1.0; for (let i = -10; i <= 10; i += 2) this.burst(i, 1, 0, 3, '#33d6e8', 8, 1.2, 40, 6); break;
+        case 'counter': { const cc = f && f.char === 'APTR' ? '#35e08a' : '#ffe14a'; this.burst(e.x, e.y, e.z, 18, cc, 8, 1.2); this.fx.shockwave(e.x, e.y, PZ, cc, 1.2, 18); this.fx.glyphs(e.x, e.y, PZ, [f && f.char === 'APTR' ? 'gBang' : 'gQ'], '#ffffff', 5, 5, 0.6); this.shake = 0.4; break; }
+        case 'specialEdition': this.shake = 1.0; if (f) {
+          this.burst(f.x, f.y + 1, f.z, 40, '#ffe14a', 14, 1.5, 50, 0); this.fx.shockwave(f.x, f.y + 1, PZ, '#ffe14a', 3, 30);
+          for (let i = -4; i <= 4; i++) { const px = f.x + i * 2.1; this.fx.pillar(px, -0.2, PZ + 0.2, i % 2 ? '#ffe14a' : '#fff6c2', 1.0, 11, 24 + Math.abs(i) * 3); this.fx.lightning(f.x, f.y + 1.4, px, 7 + Math.random() * 2, PZ - 0.1, '#ffe14a', 0.6, 16); }
+          this.fx.glyphs(f.x, f.y + 1.2, PZ, ['gQ', 'gBang', 'gSum'], '#ffffff', 16, 9, 0.8, 50);
+          this.screenFlash('rgba(255,240,150,0.55)', 160);
+        } break;
+        case 'earningsCall': this.shake = 1.0; if (f) {
+          this.fx.shockwave(f.x, f.y + 1, PZ, '#35e08a', 3, 30);
+          for (let i = -5; i <= 5; i++) this.fx.candleRise(f.x + i * 1.7 + (Math.random() - 0.5), -0.4, PZ + 0.25, i % 3 === 0 ? '#ff5a5a' : '#35e08a', 2 + Math.random() * 3, 7 + Math.random() * 7);
+          this.fx.glyphs(f.x, f.y + 1.3, PZ, ['gUp', 'gDollar', 'gOne'], '#aaffd0', 18, 9, 0.8, 50, 2);
+          this.screenFlash('rgba(120,255,180,0.5)', 160);
+        } break;
+        case 'candleUp': this.fx.pillar(e.x, e.y - 0.2, PZ, '#35e08a', 1.2, 10, 26); this.fx.candleRise(e.x, e.y, PZ, '#35e08a', 3.4, 14); break;
+        case 'beatReady': if (f) { this.fx.shockwave(f.x, f.y + 1, PZ, '#35e08a', 1.2, 20); this.fx.glyphs(f.x, f.y + 1.6, PZ, ['gUp'], '#35e08a', 5, 3, 0.6, 30, 4); } break;
+        case 'zeroDowntime': this.shake = 1.0;
+          for (let i = -8; i <= 8; i += 2) { this.fx.pillar(i, -0.2, PZ + 0.2, '#33d6e8', 1.1, 9, 22 + Math.abs(i) * 2); this.burst(i, 1, 0, 3, '#33d6e8', 8, 1.2, 40, 6); }
+          this.fx.shockwave(0, 2.2, PZ, '#33d6e8', 4, 34); this.fx.glyphs(0, 2.4, PZ, ['gNode'], '#bff6ff', 14, 10, 0.7, 50);
+          this.screenFlash('rgba(120,235,255,0.5)', 160); break;
         case 'build': if (f) this.burst(f.x, f.y + 0.5, f.z, 8, '#33d6e8', 4, 0.8); break;
         case 'pickup': if (f) this.burst(f.x, f.y + 1, f.z, 14, e.result === 'wrong' || e.result === 'denied' ? '#ff4d5a' : '#ffd23f', 5, 0.9); break;
         case 'candy': this.burst(e.x, e.y, e.z, 6, e.choc ? '#6b3e1f' : '#ff8ad8', 3, 0.6); break;
@@ -469,7 +528,10 @@ export class Renderer {
         case 'vpsave': if (f) this.burst(f.x, f.y + 1, f.z, 26, '#2f86e0', 8, 1.2); break;
         case 'respawn': if (f) this.burst(0, 7, 0, 20, TEAM_COLORS[f.team], 5, 1, 40, -2); break;
         case 'splat': this.burst(e.x, e.y, e.z, 5, e.kind === 'redpen' ? '#e02424' : '#ffffff', 3, 0.7); break;
-        case 'upB': if (f && f.char === 'SBH') for (let i = 0; i < 5; i++) this.burst(f.x, f.y + i * 0.4, f.z, 2, '#ffe14a', 2, 1, 20, 0); break;
+        case 'upB': if (f) {
+          if (f.char === 'SBH') { for (let i = 0; i < 4; i++) this.fx.candleRise(f.x - 0.9 + i * 0.6, f.y - 0.3, PZ + 0.2, '#ffe14a', 0.8 + i * 0.5, 6 + i * 2); this.fx.lightning(f.x, f.y, f.x + Math.sin(f.face) * 1.2, f.y + 3, PZ, '#ffe14a', 0.4, 12); }
+          else if (f.char === 'APTR') { this.fx.candleRise(f.x, f.y - 0.3, PZ + 0.2, '#35e08a', 3.2, 12); this.fx.glyphs(f.x, f.y + 0.5, PZ, ['gUp', 'gDollar'], '#35e08a', 6, 4, 0.5, 30, 5); }
+        } break;
       }
       if (this.onFx) this.onFx(e, state);
     }
@@ -518,8 +580,14 @@ export class Renderer {
     const sh = this.shake * 0.3;
     this.cam.position.copyFromFloats(px + (Math.random() - 0.5) * sh, py + (Math.random() - 0.5) * sh, pz);
     this.cam.setTarget(new Vector3(this.camTarget.x + (Math.random() - 0.5) * sh * 0.3, this.camTarget.y, this.camTarget.z));
+    if (this.viewer) {
+      // personnel file: orbit the fighter. yaw 0 looks at their front.
+      const v = this.viewer, cp = Math.cos(v.pitch);
+      this.cam.position.copyFromFloats(v.x + Math.sin(v.yaw) * cp * v.dist, v.y + Math.sin(v.pitch) * v.dist, PZ - Math.cos(v.yaw) * cp * v.dist);
+      this.cam.setTarget(new Vector3(v.x, v.y, PZ));
+    }
     if (this.debugCam) { const d = this.debugCam; this.cam.position.copyFromFloats(d[0], d[1], d[2]); this.cam.setTarget(new Vector3(d[3], d[4], d[5])); }
-    if (this.pipe && this.pipe.chromaticAberrationEnabled) this.pipe.chromaticAberration.aberrationAmount = 60 * pk;
+    if (this.pipe && this.pipe.chromaticAberrationEnabled) this.pipe.chromaticAberration.aberrationAmount = (this.viewer ? 0 : 22) * pk;
   }
 
   // project world point to CSS pixels (for HUD off-screen bubbles)

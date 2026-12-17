@@ -250,6 +250,30 @@ function buildProps(scene, rig, charId, m) {
     const glass = MeshBuilder.CreateCylinder('wine', { height: 0.22, diameterTop: 0.12, diameterBottom: 0.02 }, scene);
     glass.material = toonMat(scene, '#7a1030', { glow: 0.3 }); glass.parent = rig.parts.handR; glass.position.y = -0.05;
     props.wine = hide(glass);
+  } else if (charId === 'APTR') {
+    const dev = (name, w, h, d, col, scr, parent, y) => {
+      const b = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+      b.material = toonMat(scene, col, { spec: 0.6 }); outline(b, 0.02); b.parent = parent; b.position.y = y;
+      if (scr) { const g = MeshBuilder.CreateBox(name + 'Scr', { width: w * 0.86, height: h * 0.86, depth: d + 0.012 }, scene); g.material = toonMat(scene, scr, { glow: 1.3 }); g.parent = b; }
+      return b;
+    };
+    // work laptop (right hand) and personal laptop (left hand): open, screens lit
+    for (const [k, hand, col, scr] of [['laptop', rig.parts.handR, '#2b2f36', '#35e08a'], ['laptop2', rig.parts.handL, '#c8ccd2', '#7fb6ff']]) {
+      const base = dev(k, 0.56, 0.03, 0.38, col, null, hand, -0.15);
+      const lid = dev(k + 'Lid', 0.56, 0.36, 0.03, col, scr, base, 0.19); lid.position.z = 0.19; lid.rotation.x = 0.25;
+      props[k] = hide(base);
+    }
+    // work phone and personal phone
+    props.phone = hide(dev('phone', 0.16, 0.3, 0.03, '#15171a', '#35e08a', rig.parts.handR, -0.12));
+    props.phone2 = hide(dev('phone2', 0.16, 0.3, 0.03, '#e8eaee', '#7fb6ff', rig.parts.handL, -0.12));
+    // AirPods: always in
+    const pods = new Mesh('pods', scene);
+    for (const sx of [-1, 1]) {
+      const bud = MeshBuilder.CreateSphere('bud', { diameter: 0.036, segments: 6 }, scene); bud.material = toonMat(scene, '#e9ecef', { glow: 0.15 }); bud.parent = pods; bud.position.copyFromFloats(sx * 0.118, 0, 0);
+      const stem = MeshBuilder.CreateCylinder('stem', { height: 0.06, diameter: 0.014, tessellation: 6 }, scene); stem.material = bud.material; stem.parent = pods; stem.position.copyFromFloats(sx * 0.118, -0.034, 0.01);
+    }
+    pods.parent = rig.parts.neck; pods.position.y = 0.3;
+    props.pods = pods; pods.alwaysOn = true;
   } else {
     // I-beam
     const beam = new Mesh('beam', scene);
@@ -295,7 +319,7 @@ export function disposeFighter(rig) {
 // ---------------- 3D models ----------------
 // Rigged models generated from the character art. The stand-in rig above keeps running the
 // animation; every frame its joint rotations are copied onto the model's skeleton.
-const MODEL_FILES = { SBH: 'models/sbh.glb', AGR: 'models/agr.glb' };
+const MODEL_FILES = { SBH: 'models/sbh.glb', AGR: 'models/agr.glb', APTR: 'models/aptr.glb' };
 const containers = {};
 export function preloadModels(scene) {
   preloadClips();

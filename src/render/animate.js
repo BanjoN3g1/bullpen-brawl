@@ -34,6 +34,16 @@ const PER_CHAR = {
   SBH: {
     reach: { prop: 'laptop' }, smash: { prop: 'paper' }, dspec: { prop: 'pad' }, dashatk: { prop: 'laptop' },
   },
+  APTR: {
+    jab1: { prop: 'phone' }, jab2: { prop: 'phone2' }, reach: { prop: 'laptop' }, dashatk: { prop: 'laptop' },
+    smash: M('dwChop', 0.2, 0.6, 1.3, { prop: 'laptop', prop2: 'laptop2' }),
+    dsmash: { prop: 'laptop', prop2: 'laptop2' },
+    fair: { prop: 'laptop' }, dair: { prop: 'laptop2' },
+    nspec: M('dwStab', 0.1, 0.38, 1.0, { prop: 'phone', prop2: 'phone2' }),
+    sspec: M('uPistol', 0.0, 0.25, 0.8, { prop: 'phone' }),
+    dspec: M('idleB', 0.0, 0.3, 0.9),
+    superm: M('uTalk', 0.0, 1.0, 2.2, { prop: 'phone' }),
+  },
   AGR: {
     reach: M('stab1h', 0.1, 0.42, 1.0, { prop: 'tape' }),
     smash: M('uSword', 0.15, 0.55, 1.4, { prop: 'beam' }),
@@ -77,7 +87,7 @@ function setupAttach(rig) {
     const p = rig.props[k];
     if (p.parent === rig.parts.handR) { p.parent = R; if (k === 'beam') { p.rotation.x = Math.PI / 2; p.position.copyFromFloats(0, -1.15, 0); } else if (k === 'tape') { p.rotation.x = 0; p.position.copyFromFloats(0, 0, -1.15); } }
     else if (p.parent === rig.parts.handL) p.parent = L;
-    else if (p.parent === rig.parts.neck) { p.parent = H; p.position.y = 0.2; }
+    else if (p.parent === rig.parts.neck) { p.parent = H; p.position.y = k === 'pods' ? 0.085 : 0.2; if (k === 'pods') p.position.z = 0.02; }
   }
   rig.attached = true;
 }
@@ -92,7 +102,7 @@ export function animateFighter(rig, f, time, moves, dt) {
   const st = f.st;
   const body = rig.body;
   body.position.copyFromFloats(0, 0.92, 0); body.rotation.copyFromFloats(0, 0, 0);
-  for (const k in rig.props) { const p = rig.props[k]; if (p.isVisible) { p.isVisible = false; p.getChildMeshes().forEach((c) => (c.isVisible = false)); } }
+  for (const k in rig.props) { const p = rig.props[k]; if (p.alwaysOn) continue; if (p.isVisible) { p.isVisible = false; p.getChildMeshes().forEach((c) => (c.isVisible = false)); } }
   const show = (k) => { const p = rig.props[k]; if (!p) return; p.isVisible = true; p.getChildMeshes().forEach((c) => (c.isVisible = true)); };
   rig.bubble.isVisible = false;
   if (f.held) show(f.held.type === 'pitchbook' ? 'heldBook' : 'heldStapler');
@@ -112,9 +122,9 @@ export function animateFighter(rig, f, time, moves, dt) {
     const t = moveTime(sp, f.move, f.mf);
     A.play(sp.clip, t, dt, { key: 'atk:' + f.moveId, fade: 0.05 });
     hip = sp.hip || HIP_ALL;
-    if (sp.prop) show(sp.prop);
+    if (sp.prop) show(sp.prop); if (sp.prop2) show(sp.prop2);
     if (sp.turn) { const tot = f.move.s + f.move.a + f.move.e; body.rotation.y = Math.PI * clamp(Math.min(f.mf / Math.max(1, f.move.s), (tot - f.mf) / Math.max(1, f.move.e * 0.6)), 0, 1); }
-    if (f.moveId === 'uspec' && f.char === 'SBH') body.rotation.x = 0.5;
+    if (f.moveId === 'uspec' && f.char !== 'AGR') body.rotation.x = 0.5;
     if (f.moveId === 'nair' || f.moveId === 'dsmash') { /* the clip already spins */ }
   } else if (st === 'charge') {
     const id = f.smashId || 'smash';
@@ -122,7 +132,7 @@ export function animateFighter(rig, f, time, moves, dt) {
     const t = sp.t0 + (sp.hit - sp.t0) * 0.55 + Math.sin(time * 40) * 0.008;
     A.play(sp.clip, t, dt, { key: 'charge:' + id, fade: 0.12 });
     hip = HIP_ALL;
-    if (sp.prop) show(sp.prop);
+    if (sp.prop) show(sp.prop); if (sp.prop2) show(sp.prop2);
     A.nudge('Spine', Math.sin(time * 38) * 0.02, 0, Math.sin(time * 31) * 0.02);
   } else if (st === 'squat') {
     const u = 1 - (f.sqT || 0) / PHYS.jumpSquat;
@@ -192,8 +202,8 @@ export function animateFighter(rig, f, time, moves, dt) {
     A.play('run', rig.ph * dur, dt, { key: 'run', loop: true, fade: 0.08, mixWith: walkW > 0 ? { name: 'walk', t: rig.ph * 1.0667, loop: true, w: walkW } : null });
     A.nudge('Hips', clamp(speed * 0.022, 0, 0.3) + (f.dashT > 0 ? 0.12 : 0), 0, 0);
   } else if (f.taunt > 0) {
-    A.play(f.char === 'SBH' ? 'uTalk' : 'wave', time, dt, { key: 'taunt', loop: true, fade: 0.12 });
-    if (f.char === 'SBH') show('wine');
+    A.play(f.char === 'AGR' ? 'wave' : 'uTalk', time, dt, { key: 'taunt', loop: true, fade: 0.12 });
+    if (f.char === 'SBH') show('wine'); if (f.char === 'APTR') show('phone');
   } else {
     A.play('idle', time * 1.15, dt, { key: 'idle', loop: true, fade: 0.14 });
   }

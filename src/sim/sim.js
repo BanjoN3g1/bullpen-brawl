@@ -175,7 +175,7 @@ export function step(s, inputs) {
   if (s.hitFreeze > 0) { s.hitFreeze--; return; }
 
   s.phaseT++;
-  s.timeLeft--;
+  if (!s.sandbox) s.timeLeft--;
 
   for (let i = 0; i < s.fighters.length; i++) {
     const f = s.fighters[i];
@@ -186,12 +186,22 @@ export function step(s, inputs) {
   separateFighters(s);
   updateProjectiles(s);
   updateStructs(s);
+  if (s.sandbox) { resolveHits(s); return; } // personnel-file showcase: no items, events, clock or win check
   updateItems(s);
   updateNpcs(s);
   resolveHits(s);
   updateBreaks(s);
   if (s.t % 30 === 0) updateBuckets(s);
   checkEnd(s);
+}
+
+// Showcase helper: make a fighter perform a move right now.
+export function demoMove(s, f, id) {
+  const m = CHARS[f.char].moves[id];
+  if (!m) return;
+  if (m.air) { f.ground = false; f.y = Math.max(f.y, 1.4); f.vy = 6; }
+  if (id === 'superm') fx(s, { k: 'super', who: f.slot, name: CHARS[f.char].superName });
+  f.charge = 30; startMove(s, f, id, Math.sin(f.face), 0);
 }
 
 const EMPTY = { mx: 0, mz: 0, jump: false, shield: false, charge: false, acts: [] };
@@ -685,7 +695,7 @@ function advanceMove(s, f, inp) {
   const t = f.mf;
   // on the first active frame
   if (t === m.s) {
-    if (m.proj) spawnProjectile(s, f, m.proj);
+    if (m.proj) { spawnProjectile(s, f, m.proj); if (m.proj === 'notif') { const q = spawnProjectile(s, f, 'notif'); q.x -= Math.sin(f.face) * 1.3; q.y += 0.35; q.second = true; } }
     if (m.spawn) spawnStruct(s, f, m.spawn);
     if (m.recovery) {
       // drift with the stick, or toward the stage when it's neutral
@@ -767,6 +777,16 @@ function doSuper(s, f, kind) {
         fx(s, { k: 'headline', who: f.slot, vic: o.slot, kind: 'special' });
       }
     }
+  } else if (kind === 'earningsCall') {
+    fx(s, { k: 'earningsCall', who: f.slot });
+    for (const o of s.fighters) {
+      if (o.team === f.team || o.st === 'dead' || o.st === 'out') continue;
+      const dx = o.x - f.x, dz = o.z - f.z, l = len2(dx, dz) || 1;
+      if (Math.abs(dx) < 11 && Math.abs(o.y - f.y) < 6) {
+        launch(s, o, f, { dmg: 22, base: 58, grow: 104, ang: 62 }, dx / l, dz / l, 1, true);
+        fx(s, { k: 'candleUp', x: o.x, y: o.y, z: o.z });
+      }
+    }
   } else if (kind === 'zeroDowntime') {
     fx(s, { k: 'zeroDowntime', who: f.slot });
     const id = s.nextId++;
@@ -819,6 +839,9 @@ function resolveHits(s) {
         if (m.publish && f.char === 'SBH' && (f.notes[o.slot] || 0) >= 3) {
           kbMult = 1.35; f.notes[o.slot] = 0;
           fx(s, { k: 'headline', who: f.slot, vic: o.slot, kind: 'publish' });
+        }
+        if (m.beat && f.char === 'APTR' && f.goodwill >= 3) {
+          kbMult *= 1.32; f.goodwill = 0; fx(s, { k: 'headline', who: f.slot, vic: o.slot, kind: 'beat' });
         }
         if (m.goodwill && f.char === 'AGR' && f.goodwill >= 3) {
           kbMult *= 1.3; f.goodwill = 0; fx(s, { k: 'goodwill', who: f.slot });
@@ -916,6 +939,10 @@ function spawnProjectile(s, f, kind) {
     p.home = 0.025;
   } else if (kind === 'paper') {
     p.vx = sn * 13; p.vz = cs * 13; p.dmg = 7; p.base = 22; p.grow = 55; p.ang = 35; p.r = 0.55; p.boomerang = true; p.life = 110;
+  } else if (kind === 'notif') {
+    p.vx = sn * 19; p.vz = cs * 19; p.dmg = 5; p.base = 14; p.grow = 45; p.ang = 28; p.r = 0.34; p.life = 55; p.home = 0.012;
+  } else if (kind === 'take') {
+    p.vx = sn * 9.5; p.vz = cs * 9.5; p.dmg = 6; p.base = 20; p.grow = 60; p.ang = 40; p.r = 0.35; p.life = 95; p.growR = 0.012; p.pierce = true;
   } else if (kind === 'pulse') {
     p.dmg = 4; p.base = 12; p.grow = 30; p.ang = 25; p.r = 0.3; p.life = 70;
   } else if (kind === 'pitchbook') {
@@ -949,6 +976,7 @@ function updateProjectiles(s) {
         if (l < 0.8) p.life = 0;
       }
     }
+    if (p.growR) { p.r += p.growR; p.dmg += 0.09; p.base += 0.18; }
     if (p.grav) p.vy -= 22 * DT;
     p.x += p.vx * DT; p.y += p.vy * DT; p.z += p.vz * DT;
     if (p.bounces > 0) {
@@ -968,8 +996,9 @@ function updateProjectiles(s) {
       const l = len2(p.vx, p.vz) || 1;
       launch(s, o, by, p, p.vx / l, p.vz / l, 1);
       if (by && by.char === 'SBH') by.notes[o.slot] = Math.min(3, (by.notes[o.slot] || 0) + 1);
+      if (by && by.char === 'APTR' && (p.kind === 'notif' || p.kind === 'take') && by.goodwill < 3) { by.goodwill++; if (by.goodwill === 3) fx(s, { k: 'beatReady', who: by.slot }); }
       fx(s, { k: 'hit', who: p.owner, vic: o.slot, x: p.x, y: p.y, z: p.z, dmg: p.dmg, style: p.kind });
-      if (!p.boomerang) p.life = 0;
+      if (!p.boomerang && !p.pierce) p.life = 0;
     }
     if (p.life > 0 && Math.abs(p.x) < 40 && Math.abs(p.z) < 40 && p.y > -10) out.push(p);
   }

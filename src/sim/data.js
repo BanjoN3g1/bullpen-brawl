@@ -133,6 +133,46 @@ export const CHARS = {
     },
     nspecName: 'Deploy Node', sspecName: 'Cantilever', uspecName: 'Crane Lift', dspecName: 'Candy Bowl', superName: 'Zero-Downtime Deployment', smashName: 'I-Beam',
   },
+  APTR: {
+    id: 'APTR',
+    name: 'APTR',
+    title: 'The Earnings Hawk',
+    tagline: 'Two laptops, two phones, AirPods in. Knew the print before you did. Fair enough.',
+    weight: 92,
+    speed: 1.08,
+    colors: { shirt: '#f4f5f7', pants: '#4a4f57', skin: '#d9a47c', hair: '#5c3d28', shoes: '#15171a', accent: '#35e08a' },
+    stats: { Power: 5, Speed: 8, Range: 7, Weight: 4, Recovery: 7 },
+    lines: {
+      select: 'Fair enough. I already read the transcript.',
+      win: 'Beat and raise. Fair enough.',
+      taunt: 'Did you see what just crossed the tape?',
+    },
+    moves: {
+      jab1: { anim: 'jab', s: 3, a: 3, e: 8, hb: [{ f: 0.75, u: 1.2, r: 0.5, dmg: 3, base: 8, grow: 10, ang: 30 }], next: 'jab2' },
+      jab2: { anim: 'jab2', s: 3, a: 3, e: 9, hb: [{ f: 0.8, u: 1.2, r: 0.5, dmg: 3, base: 10, grow: 10, ang: 30 }], next: 'jab3' },
+      jab3: { anim: 'jab3', s: 5, a: 4, e: 16, hb: [{ f: 0.9, u: 1.1, r: 0.65, dmg: 5, base: 30, grow: 70, ang: 40 }], fx: 'ping' },
+      reach: { anim: 'swipe', s: 7, a: 4, e: 16, lunge: 4, hb: [{ f: 1.3, u: 1.0, r: 0.7, dmg: 8, base: 26, grow: 85, ang: 35 }], fx: 'ping' },
+      smash: { anim: 'smash', s: 15, a: 4, e: 27, chargeable: true, hb: [{ f: 1.3, u: 1.0, r: 0.95, dmg: 17, base: 32, grow: 100, ang: 40 }], fx: 'candle', beat: true },
+      upsmash: { anim: 'upsmash', s: 9, a: 6, e: 22, hb: [{ f: 0.3, u: 2.1, r: 0.95, dmg: 14, base: 30, grow: 98, ang: 88 }], fx: 'candle' },
+      nair: { anim: 'nair', s: 5, a: 8, e: 10, air: true, hb: [{ f: 0, u: 0.9, r: 1.0, dmg: 8, base: 20, grow: 80, ang: 45 }], fx: 'feed' },
+      fair: { anim: 'fair', s: 8, a: 4, e: 14, air: true, hb: [{ f: 1.0, u: 0.9, r: 0.75, dmg: 11, base: 26, grow: 92, ang: 38 }], fx: 'ping' },
+      dair: { anim: 'dair', s: 11, a: 4, e: 18, air: true, hb: [{ f: 0.2, u: -0.1, r: 0.7, dmg: 12, base: 22, grow: 80, ang: -70 }], fx: 'ping' },
+      nspec: { anim: 'cast', s: 12, a: 1, e: 18, proj: 'notif' },
+      sspec: { anim: 'throw', s: 10, a: 1, e: 20, proj: 'take' },
+      uspec: { anim: 'upB', s: 4, a: 18, e: 0, recovery: { vy: 22.5, fwd: 6.5 }, hb: [{ f: 0.4, u: 1.0, r: 0.8, dmg: 7, base: 30, grow: 60, ang: 70 }], fx: 'candle' },
+      dspec: { anim: 'counter', s: 3, a: 26, e: 18, counter: true },
+      utilt: { anim: 'utilt', s: 5, a: 5, e: 12, hb: [{ f: 0.3, u: 2.0, r: 0.8, dmg: 7, base: 24, grow: 92, ang: 86 }], fx: 'ping' },
+      dtilt: { anim: 'dtilt', s: 5, a: 3, e: 10, hb: [{ f: 1.0, u: 0.25, r: 0.55, dmg: 6, base: 16, grow: 60, ang: 22 }], fx: 'ping' },
+      dashatk: { anim: 'dash', s: 6, a: 8, e: 18, lunge: 9, hb: [{ f: 0.8, u: 0.9, r: 0.75, dmg: 9, base: 30, grow: 72, ang: 50 }], fx: 'ping' },
+      dsmash: { anim: 'dsmash', s: 10, a: 5, e: 26, chargeable: true, hb: [{ f: 1.1, u: 0.3, r: 0.75, dmg: 14, base: 30, grow: 96, ang: 24 }, { f: -1.1, u: 0.3, r: 0.75, dmg: 14, base: 30, grow: 96, ang: 24 }], fx: 'ping' },
+      bair: { anim: 'bair', s: 7, a: 4, e: 12, air: true, hb: [{ f: -1.0, u: 0.95, r: 0.75, dmg: 12, base: 28, grow: 96, ang: 38 }], fx: 'ping' },
+      uair: { anim: 'uair', s: 6, a: 5, e: 12, air: true, hb: [{ f: 0.1, u: 2.0, r: 0.85, dmg: 9, base: 24, grow: 86, ang: 88 }], fx: 'ping' },
+      grab: { anim: 'grab', s: 5, a: 4, e: 20, grab: true, hb: [{ f: 0.8, u: 1.0, r: 0.6 }] },
+      throw: { anim: 'throw', s: 6, a: 2, e: 16, hb: [{ f: 0.8, u: 1.0, r: 1.0, dmg: 9, base: 50, grow: 65, ang: 40 }], fx: 'ping' },
+      superm: { anim: 'super', s: 40, a: 1, e: 40, superMove: 'earningsCall' },
+    },
+    nspecName: 'Push Notification', sspecName: 'Hot Take', uspecName: 'Earnings Pop', dspecName: 'Noise Cancelling', superName: 'Earnings Call', smashName: 'Dual Laptop Slam',
+  },
 };
 
 export const ITEMS = {
@@ -170,3 +210,24 @@ export const BREAKS = {
   vpbackup: { name: 'VP in the Backup', good: true, desc: 'Bottom bucket gets a VP' },
   signed: { name: 'Deal Signed', good: true, desc: 'Cash raining. Grab it for super meter' },
 };
+
+// Personnel file copy: what each fighter is about and what the buttons do.
+export const DOSSIER = {
+  SBH: {
+    bio: 'Solo staffed because the model never breaks. Runs The Bullpen Crier on the side and always has a follow-up question. Sommelier after hours.',
+    passive: ['Notes', 'Every hit is a note on that rival. At three notes the next Exposé publishes the story for a huge launch.'],
+    powers: { nspec: 'A live formula that curves toward the nearest rival.', sspec: 'A front page that flies out and comes back.', uspec: 'Rides a rising bar chart. Leaves a platform behind.', dspec: 'Counters the next hit with a follow-up question.', smash: 'Swings the full print edition.', superm: 'Every rival nearby makes the front page.' },
+  },
+  AGR: {
+    bio: 'Infrastructure software specialist and former civil engineer. Builds the bridge, racks the server, and keeps the candy bowl full for the whole floor. Ope.',
+    passive: ['Goodwill', 'Rivals who eat from her candy bowl give Goodwill. Three Goodwill powers up the next I-Beam.'],
+    powers: { nspec: 'Deploys a server node that zaps rivals. Two nodes link up.', sspec: 'Throws out a steel bridge you can stand on.', uspec: 'A crane hook lifts her straight up.', dspec: 'Sets down the candy bowl. Anyone can snack to cool off.', smash: 'A full steel beam swing.', superm: 'A bridge across the whole floor that launches everyone under it.' },
+  },
+  APTR: {
+    bio: 'Lives in tech and earnings. Work laptop, personal laptop, work phone, personal phone, AirPods always in, and a feed that never sleeps. Says "fair enough" and means it.',
+    passive: ['Beat Streak', 'Landing Push Notifications and Hot Takes builds a streak. At three, the next Dual Laptop Slam is an earnings beat with extra launch.'],
+    powers: { nspec: 'Both phones buzz: two fast pings in a row.', sspec: 'Posts a take that gets bigger the further it travels.', uspec: 'Rides a green candle on the earnings pop.', dspec: 'AirPods in. The next hit bounces off. Fair enough.', smash: 'Work laptop and personal laptop, closed on you at once.', superm: 'Dials everyone into the call. Guidance raised, rivals launched.' },
+  },
+};
+export const ROSTER = ['SBH', 'AGR', 'APTR'];
+export const LOCKED = ['RHLL', 'SAKH', 'MSDQ', 'DSCHW'];
