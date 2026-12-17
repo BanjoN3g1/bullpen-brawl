@@ -13,9 +13,11 @@ const INK = new Color3(0.07, 0.08, 0.1);
 function ol(mesh, w = 0.025) { mesh.renderOutline = true; mesh.outlineWidth = w; mesh.outlineColor = INK; mesh.isPickable = false; return mesh; }
 function np(m) { m.isPickable = false; return m; }
 
-const CEIL = 7.8;          // ceiling height
-const BACK = ARENA.floor.maxZ + 0.7; // window wall
-const SIDE = ARENA.floor.maxX + 0.7;
+const DROP = 1.7;           // the office floor sits this far below the stage
+const CEIL = 11.5 + DROP;   // ceiling height (above the office floor)
+const BACK = ARENA.room.maxZ + 0.7; // window wall
+const SIDE = ARENA.room.maxX + 0.7;
+const BGZ = 3.1;            // the office floor starts here; in front of it is the atrium the stage floats in
 
 // Panorama: the generated bay view in the middle, with sky and water continued on both sides so the
 // view never runs out when the camera turns.
@@ -116,12 +118,53 @@ function screenTexture(scene, hue) {
   t.update(); return t;
 }
 
+// The stage: a slab of office floor floating in the atrium, with lit edges so the ledges read clearly.
+function buildStage(scene, W, floorMat, M) {
+  const ST = ARENA.floor, w = ST.maxX - ST.minX, D = 2.4;
+  const top = MeshBuilder.CreateBox('stageTop', { width: w, height: 0.36, depth: D }, scene);
+  top.position.copyFromFloats(0, -0.18, 0);
+  const tm = new StandardMaterial('stageMat', scene);
+  const tex = new DynamicTexture('stageTex', { width: 1024, height: 256 }, scene, true);
+  { const c = tex.getContext(); c.fillStyle = '#2b3442'; c.fillRect(0, 0, 1024, 256);
+    for (let x = 0; x < 1024; x += 64) for (let y = 0; y < 256; y += 64) { c.fillStyle = (x / 64 + y / 64) % 2 ? '#283140' : '#303a4a'; c.fillRect(x + 1, y + 1, 62, 62); }
+    c.strokeStyle = '#ffd23f'; c.lineWidth = 8; c.strokeRect(12, 12, 1000, 232);
+    c.fillStyle = 'rgba(255,210,63,0.5)'; c.font = 'bold 84px Arial'; c.textAlign = 'center'; c.fillText('TMT · 333', 512, 158); tex.update(); }
+  tm.diffuseTexture = tex; tm.emissiveColor = new Color3(0.05, 0.055, 0.07); tm.specularColor = new Color3(0.12, 0.12, 0.14); tm.specularPower = 40;
+  top.material = tm; ol(top, 0.03);
+  W.shadowReceivers.push(top);
+  // lit lip around the edge
+  const lipM = toonMat(scene, '#c9a13a', { glow: 0.45 });
+  const lip = MeshBuilder.CreateBox('stageLip', { width: w + 0.06, height: 0.05, depth: D + 0.06 }, scene);
+  lip.position.y = -0.40; lip.material = lipM; np(lip);
+  // tapering steel underside
+  const steel = toonMat(scene, '#3a424c', { glow: 0.1 }), dark = toonMat(scene, '#232931', { glow: 0.06 });
+  const tiers = [[w - 0.5, 0.55, D - 0.3, -0.72, steel], [w - 3.2, 0.7, D - 1.0, -1.34, dark], [w - 7.5, 0.9, D - 1.8, -2.14, steel], [w - 12.5, 1.1, D - 2.2, -3.14, dark]];
+  for (const [tw, th, td, y, mat] of tiers) {
+    const t = MeshBuilder.CreateBox('stageTier', { width: tw, height: th, depth: td }, scene);
+    t.position.y = y; t.material = mat; ol(t, 0.025);
+  }
+  const glowM = toonMat(scene, '#33d6e8', { glow: 1.3 });
+  for (const sx of [-1, 1]) {
+    const strip = MeshBuilder.CreateBox('stageStrip', { width: 2.4, height: 0.06, depth: 0.05 }, scene);
+    strip.position.copyFromFloats(sx * (w / 2 - 2.2), -0.86, -(D - 0.3) / 2 - 0.02); strip.material = glowM; np(strip);
+  }
+  const core = MeshBuilder.CreateCylinder('stageCore', { height: 0.5, diameterTop: 1.6, diameterBottom: 0.5, tessellation: 12 }, scene);
+  core.position.y = -3.95; core.material = glowM; np(core);
+  // suspension cables up to the ceiling
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const cable = MeshBuilder.CreateCylinder('stageCable', { height: 14, diameter: 0.05, tessellation: 5 }, scene);
+    cable.position.copyFromFloats(sx * (w / 2 - 0.25), 7 - 0.2, sz * (D / 2 - 0.2)); cable.material = M.black; np(cable);
+  }
+  // sit the slab back from the camera so a fighter hanging on a ledge is never hidden by its front edge
+  for (const m of scene.meshes) if (m.name.startsWith('stage')) m.position.z += 0.4;
+}
+
 export function buildWorld(scene) {
   const W = { day: true, occluders: [], glassPanes: [] };
   scene.clearColor = new Color4(0.55, 0.78, 0.95, 1);
   scene.ambientColor = new Color3(0.3, 0.3, 0.3);
-  const F = ARENA.floor;
-  const fw = F.maxX - F.minX, fd = F.maxZ - F.minZ;
+  const F = ARENA.room, ST = ARENA.floor;
+  const fw = F.maxX - F.minX, fd = F.maxZ - BGZ, fz = (F.maxZ + BGZ) / 2;
 
   const hemi = new HemisphericLight('hemi', new Vector3(0.1, 1, 0.25), scene);
   hemi.intensity = 0.95; hemi.groundColor = new Color3(0.42, 0.4, 0.38);
@@ -129,7 +172,7 @@ export function buildWorld(scene) {
   sun.intensity = 0.75; sun.diffuse = new Color3(1, 0.97, 0.9);
   // key light from the camera side: the windows are behind the fight, so without it everyone is backlit
   const key = new DirectionalLight('key', new Vector3(-0.3, -0.45, 0.85), scene);
-  key.intensity = 0.55; key.diffuse = new Color3(1, 0.96, 0.9); key.specular = new Color3(0.2, 0.2, 0.2);
+  key.intensity = 0.8; key.diffuse = new Color3(1, 0.96, 0.9); key.specular = new Color3(0.2, 0.2, 0.2);
   W.hemi = hemi; W.sun = sun; W.key = key;
   const glow = new GlowLayer('glow', scene, { mainTextureFixedSize: 256, blurKernelSize: 24 });
   glow.intensity = 0.45; W.glow = glow;
@@ -137,7 +180,7 @@ export function buildWorld(scene) {
   const M = {
     mull: toonMat(scene, '#3b4148', { glow: 0.12 }),
     frame: toonMat(scene, '#555c64', { glow: 0.15 }),
-    column: toonMat(scene, '#e9ebec', { glow: 0.3 }),
+    column: toonMat(scene, '#7f868d', { glow: 0.06 }),
     ceilBand: toonMat(scene, '#c9cdd1', { glow: 0.25 }),
     black: toonMat(scene, '#1c1f24', { glow: 0.05 }),
     mesh: toonMat(scene, '#2b2f35', { glow: 0.06 }),
@@ -165,6 +208,7 @@ export function buildWorld(scene) {
   W.viewDay = panoramaTexture(scene, 'art/view-day.jpg', 'viewDay');
   W.viewNight = panoramaTexture(scene, 'art/view-night.jpg', 'viewNight');
   panoMat.emissiveTexture = W.viewDay; panoMat.disableLighting = true; panoMat.backFaceCulling = false;
+  W.viewDay.level = 0.86; W.viewNight.level = 0.9;
   pano.material = panoMat; np(pano); pano.infiniteDistance = false;
   W.panoMat = panoMat;
   // water below the screen and sky cap so nothing shows the clear colour
@@ -173,33 +217,36 @@ export function buildWorld(scene) {
   const wMat = new StandardMaterial('waterMat', scene); wMat.disableLighting = true; wMat.emissiveColor = Color3.FromHexString('#4f8fbf');
   water.material = wMat; np(water); W.waterMat = wMat;
 
-  // ---- floor slab ----
-  const slab = MeshBuilder.CreateBox('slab', { width: fw, height: 0.5, depth: fd }, scene);
-  slab.position.y = -0.25;
+  // ---- office floor (behind and below the stage) ----
+  const slab = MeshBuilder.CreateBox('slab', { width: fw + 1.4, height: 0.5, depth: fd + 0.7 }, scene);
+  slab.position.copyFromFloats(0, -0.25, fz + 0.35);
   const floorMat = new StandardMaterial('floorMat', scene);
   floorMat.diffuseTexture = tileTexture(scene);
   floorMat.specularColor = new Color3(0.32, 0.3, 0.27); floorMat.specularPower = 28;
   floorMat.emissiveColor = new Color3(0.12, 0.11, 0.1);
   slab.material = floorMat; np(slab);
   W.shadowReceivers = [slab];
-  // floor continues under the back wall and to the side walls (outside the play area, same look)
-  for (const [w, d, x, z] of [[fw + 2 * 0.7, 0.7, 0, F.maxZ + 0.35], [0.7, fd, F.maxX + 0.35, 0], [0.7, fd, F.minX - 0.35, 0]]) {
-    const ext = MeshBuilder.CreateBox('floorExt', { width: w, height: 0.5, depth: d }, scene);
-    ext.position.copyFromFloats(x, -0.27, z); ext.material = floorMat; np(ext);
-  }
   const shafts = MeshBuilder.CreateGround('shafts', { width: fw, height: fd }, scene);
-  shafts.position.y = 0.012;
+  shafts.position.copyFromFloats(0, 0.012, fz);
   const shMat = new StandardMaterial('shMat', scene);
   shMat.diffuseTexture = lightShafts(scene); shMat.useAlphaFromDiffuseTexture = true; shMat.disableLighting = true;
   shMat.emissiveColor = new Color3(1, 1, 1); shMat.opacityTexture = shMat.diffuseTexture;
   shafts.material = shMat; np(shafts); W.shaftMat = shMat;
-  // dark front ledge, like the bottom of the concept art
-  const ledge = MeshBuilder.CreateBox('ledge', { width: fw + 1.4, height: 0.9, depth: 0.5 }, scene);
-  ledge.position.copyFromFloats(0, -0.45, F.minZ - 0.25); ledge.material = M.ledge; ol(ledge, 0.03);
-  const lip = MeshBuilder.CreateBox('lip', { width: fw + 1.4, height: 0.06, depth: 0.12 }, scene);
-  lip.position.copyFromFloats(0, 0.0, F.minZ - 0.04); lip.material = toonMat(scene, '#7d858d', { glow: 0.2 }); np(lip);
-  const under = MeshBuilder.CreateBox('under', { width: fw + 1.4, height: 1.6, depth: fd + 1.4 }, scene);
-  under.position.y = -1.3; under.material = toonMat(scene, '#3a4047', { glow: 0.06 }); np(under);
+  // atrium edge: a glass balustrade, then the floors below dropping away
+  const rail = MeshBuilder.CreateBox('rail', { width: fw + 1.4, height: 0.07, depth: 0.09 }, scene);
+  rail.position.copyFromFloats(0, 1.05, BGZ + 0.05); rail.material = toonMat(scene, '#c9cfd4', { glow: 0.3, spec: 0.6 }); np(rail);
+  const railGlass = MeshBuilder.CreatePlane('railGlass', { width: fw + 1.4, height: 1.0, sideOrientation: 2 }, scene);
+  railGlass.position.copyFromFloats(0, 0.52, BGZ + 0.05); railGlass.material = toonMat(scene, '#d6efff', { alpha: 0.12, glow: 0.5 }); np(railGlass);
+  const fascia = MeshBuilder.CreatePlane('fascia', { width: fw + 1.4, height: 30 }, scene);
+  const fasTex = new DynamicTexture('fasTex', { width: 512, height: 512 }, scene, true);
+  { const c = fasTex.getContext(); const gr = c.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, '#3a424c'); gr.addColorStop(1, '#0d1118'); c.fillStyle = gr; c.fillRect(0, 0, 512, 512);
+    for (let fl = 0; fl < 8; fl++) { const y = 8 + fl * 62; c.fillStyle = '#59636e'; c.fillRect(0, y, 512, 7); c.fillStyle = `rgba(255,236,190,${0.5 - fl * 0.055})`; c.fillRect(0, y + 9, 512, 3);
+      c.fillStyle = `rgba(150,200,235,${0.16 - fl * 0.017})`; for (let x = 0; x < 512; x += 32) c.fillRect(x + 2, y + 16, 28, 40); }
+    fasTex.update(); }
+  const fasMat = new StandardMaterial('fasMat', scene); fasMat.emissiveTexture = fasTex; fasMat.disableLighting = true; fascia.material = fasMat;
+  fascia.position.copyFromFloats(0, -15.5, BGZ - 0.01); np(fascia);
+  const pit = MeshBuilder.CreateGround('pit', { width: fw + 40, height: 40 }, scene);
+  pit.position.copyFromFloats(0, -26, 0); pit.material = toonMat(scene, '#0b0f15', { glow: 0 }); np(pit);
 
   // ---- window walls (back and both sides) ----
   const addWall = (axis, fixed, from, to, step) => {
@@ -240,7 +287,7 @@ export function buildWorld(scene) {
   ceilMat.diffuseTexture = ceilingTexture(scene); ceilMat.emissiveColor = new Color3(0.35, 0.36, 0.37); ceilMat.backFaceCulling = false;
   ceil.material = ceilMat; np(ceil);
   const bulk = MeshBuilder.CreateBox('bulkhead', { width: 2 * SIDE + 1, height: 0.7, depth: 1.6 }, scene);
-  bulk.position.copyFromFloats(0, CEIL - 0.35, F.minZ - 1.4); bulk.material = M.ceilBand; np(bulk);
+  bulk.position.copyFromFloats(0, CEIL - 0.35, F.minZ - 1.4); bulk.setEnabled(false); bulk.material = M.ceilBand; np(bulk);
   const vMat = new StandardMaterial('ventMat', scene); vMat.diffuseTexture = ventTexture(scene); vMat.emissiveColor = new Color3(0.3, 0.3, 0.3);
   for (const x of [-4.2, 4.2]) {
     const v = MeshBuilder.CreatePlane('vent', { width: 2.6, height: 1.1 }, scene);
@@ -250,6 +297,7 @@ export function buildWorld(scene) {
   // ---- hanging light panels (the two high platforms) plus decor panels at the ends ----
   const panelGlow = toonMat(scene, '#fffbe8', { glow: 1.1 });
   W.panelGlow = panelGlow;
+  const stageStart = scene.meshes.length; // everything made before this line belongs to the office and gets lowered
   const hangPanel = (x, y, z, w, d, platform) => {
     const frame = MeshBuilder.CreateBox('lightPanel', { width: w, height: 0.14, depth: d }, scene);
     frame.position.copyFromFloats(x, y - 0.07, z); frame.material = M.frame; ol(frame, platform ? 0.03 : 0.02);
@@ -266,8 +314,8 @@ export function buildWorld(scene) {
     }
   };
   for (const p of ARENA.platforms) if (p.id.startsWith('light')) hangPanel(p.x, p.y, p.z, p.w, p.d, true);
-  hangPanel(-10.4, 5.4, 2.0, 2.4, 0.9, false);
-  hangPanel(10.4, 5.4, 2.0, 2.4, 0.9, false);
+  buildStage(scene, W, floorMat, M);
+  const stageEnd = scene.meshes.length;
 
   // ---- furniture builders ----
   const box = (name, w, h, d, x, y, z, mat, outline = 0.02, parent) => {
@@ -439,6 +487,11 @@ export function buildWorld(scene) {
   const sm = new StandardMaterial('signM', scene); sm.emissiveTexture = st; sm.disableLighting = true; sign.material = sm;
   sign.position.copyFromFloats(-8.3, 2.4, BACK - 1.08); np(sign);
 
+  // lower the whole office so the stage reads as a platform floating in front of it
+  { const keep = new Set(scene.meshes.slice(stageStart, stageEnd)); keep.add(pano); keep.add(water); keep.add(fascia); keep.add(pit);
+    for (const m of scene.meshes) if (!keep.has(m) && !m.parent) m.position.y -= DROP;
+    for (const n of scene.transformNodes) if (!n.parent) n.position.y -= DROP; }
+
   // ---- day / night ----
   W.setDay = (day) => {
     W.day = day;
@@ -447,7 +500,7 @@ export function buildWorld(scene) {
     hemi.intensity = day ? 0.95 : 0.55;
     hemi.diffuse = day ? new Color3(1, 1, 1) : new Color3(0.75, 0.78, 1);
     sun.intensity = day ? 0.75 : 0.15;
-    key.intensity = day ? 0.55 : 0.4;
+    key.intensity = day ? 0.8 : 0.55;
     shafts.setEnabled(day);
     floorMat.emissiveColor = day ? new Color3(0.12, 0.11, 0.1) : new Color3(0.1, 0.1, 0.13);
     ceilMat.emissiveColor = day ? new Color3(0.35, 0.36, 0.37) : new Color3(0.18, 0.18, 0.22);

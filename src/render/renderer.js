@@ -5,10 +5,14 @@ import {
 } from './bjs.js';
 import { Fx } from './fx.js';
 import { buildWorld } from './world.js';
+import { animateFighter, moveSpec } from './animate.js';
+import { LimbTrails } from './trails.js';
 import { buildFighter, poseFighter, toonMat, disposeFighter, preloadModels, attachModel, modelReady, driveModel } from './character.js';
 import { CHARS, ARENA, PZ } from '../sim/data.js';
 
 const TEAM_COLORS = ['#ff4d5a', '#2f86e0', '#3fc46b', '#ffb020'];
+
+const EXT = [0.3, 0.3, 0.35, 0.35];
 
 export class Renderer {
   constructor(canvas) {
@@ -60,11 +64,7 @@ export class Renderer {
     shadow.rotation.x = Math.PI / 2;
     const sm = new StandardMaterial('sh', this.scene); sm.diffuseColor = new Color3(0, 0, 0); sm.alpha = 0.35; sm.disableLighting = true;
     shadow.material = sm; shadow.isPickable = false;
-    // swing smear: a bright arc that shows where each attack hits
-    const smear = MeshBuilder.CreateDisc('smear', { radius: 1, arc: 0.42, tessellation: 28, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
-    const smm = new StandardMaterial('smearM', this.scene); smm.disableLighting = true; smm.alphaMode = 1; smm.backFaceCulling = false; smm.disableDepthWrite = true;
-    smm.emissiveColor = Color3.FromHexString(f.char === 'SBH' ? '#fff3a0' : '#a8f4ff'); smm.diffuseTexture = this.fx.tex.ring; smm.opacityTexture = this.fx.tex.ring;
-    smear.material = smm; smear.isPickable = false; smear.setEnabled(false);
+    const smear = new LimbTrails(this.scene, CHARS[f.char].colors.accent);
     return { rig, ring, shadow, smear, char: f.char, casual };
   }
 
@@ -83,9 +83,9 @@ export class Renderer {
     try {
       const pipe = new DefaultRenderingPipeline('look', true, sc, [this.cam]);
       pipe.fxaaEnabled = true;
-      pipe.bloomEnabled = true; pipe.bloomThreshold = 0.72; pipe.bloomWeight = 0.32; pipe.bloomKernel = 48; pipe.bloomScale = 0.5;
+      pipe.bloomEnabled = true; pipe.bloomThreshold = 0.86; pipe.bloomWeight = 0.22; pipe.bloomKernel = 48; pipe.bloomScale = 0.5;
       pipe.imageProcessingEnabled = true;
-      pipe.imageProcessing.contrast = 1.14; pipe.imageProcessing.exposure = 1.04;
+      pipe.imageProcessing.contrast = 1.18; pipe.imageProcessing.exposure = 0.98;
       pipe.imageProcessing.vignetteEnabled = true; pipe.imageProcessing.vignetteWeight = 1.6; pipe.imageProcessing.vignetteStretch = 0.4;
       pipe.chromaticAberrationEnabled = true; pipe.chromaticAberration.aberrationAmount = 0;
       this.pipe = pipe;
@@ -175,10 +175,12 @@ export class Renderer {
         r.trailT = (r.trailT || 0) + dt;
         if (r.trailT > 0.03) { r.trailT = 0; this.fx.trail(f.x, f.y + 0.9, f.z, TEAM_COLORS[f.team], lsp > 16); }
       }
-      this.updateSmear(r, f);
       if (!r.rig.model && modelReady(f.char)) attachModel(r.rig, this.scene);
-      poseFighter(r.rig, f, this.time + i * 0.7, CHARS[f.char].moves);
-      driveModel(r.rig);
+      if (!animateFighter(r.rig, f, this.time + i * 0.7, CHARS[f.char].moves, dt)) {
+        poseFighter(r.rig, f, this.time + i * 0.7, CHARS[f.char].moves);
+        driveModel(r.rig);
+      }
+      this.updateSmear(r, f, dt);
       // invulnerability blink
       const blink = f.inv > 0 && Math.floor(this.time * 20) % 2 === 0;
       r.rig.root.getChildMeshes().forEach((m) => { if (m.name !== 'shield') m.visibility = blink ? 0.4 : 1; });
@@ -335,11 +337,14 @@ export class Renderer {
     const root = new Mesh('struct', sc);
     if (s.kind === 'node') {
       const rack = MeshBuilder.CreateBox('rack', { width: 0.5, height: 1.0, depth: 0.45 }, sc);
-      rack.material = toonMat(sc, '#1f242b'); rack.position.y = 0.5; rack.parent = root; rack.renderOutline = true; rack.outlineWidth = 0.02;
+      rack.material = toonMat(sc, '#3a4452', { glow: 0.15 }); rack.position.y = 0.5; rack.parent = root; rack.renderOutline = true; rack.outlineWidth = 0.02;
       for (let i = 0; i < 3; i++) {
         const l = MeshBuilder.CreateBox('nodeLight', { width: 0.4, height: 0.05, depth: 0.02 }, sc);
         l.material = toonMat(sc, '#33d6e8', { glow: 1.5 }); l.parent = root; l.position.copyFromFloats(0, 0.3 + i * 0.25, 0.235);
+        const l2 = l.clone('nodeLightF'); l2.parent = root; l2.position.z = -0.235;
       }
+      const cap = MeshBuilder.CreateBox('nodeCap', { width: 0.56, height: 0.06, depth: 0.5 }, sc);
+      cap.material = toonMat(sc, '#33d6e8', { glow: 0.9 }); cap.parent = root; cap.position.y = 1.03;
     } else if (s.kind === 'bridge' || s.kind === 'bigbridge') {
       const L = s.kind === 'bridge' ? s.len : 22;
       const deck = MeshBuilder.CreateBox('girder', { width: s.kind === 'bridge' ? 1.3 : 2.6, height: 0.16, depth: L }, sc);
@@ -347,11 +352,11 @@ export class Renderer {
       const w = s.kind === 'bridge' ? 0.6 : 1.25;
       for (const sx of [-w, w]) {
         const rail = MeshBuilder.CreateBox('rail', { width: 0.08, height: 0.5, depth: L }, sc);
-        rail.material = toonMat(sc, '#8f9aa6'); rail.position.copyFromFloats(sx, 0.2, 0); rail.parent = root;
+        rail.material = toonMat(sc, '#4c5560'); rail.position.copyFromFloats(sx, 0.2, 0); rail.parent = root;
       }
       for (let z = -L / 2 + 0.5; z < L / 2; z += 1.0) {
         const brace = MeshBuilder.CreateBox('brace', { width: w * 2, height: 0.05, depth: 0.08 }, sc);
-        brace.material = toonMat(sc, '#8f9aa6'); brace.position.copyFromFloats(0, 0.42, z); brace.rotation.z = 0.0; brace.parent = root;
+        brace.material = toonMat(sc, '#4c5560'); brace.position.copyFromFloats(0, 0.42, z); brace.rotation.z = 0.0; brace.parent = root;
       }
     } else if (s.kind === 'bowl') {
       const bowl = MeshBuilder.CreateSphere('bowl', { diameter: 0.7, slice: 0.5, sideOrientation: 2 }, sc);
@@ -470,25 +475,13 @@ export class Renderer {
     }
   }
 
-  updateSmear(r, f) {
-    const m = f.move, sm = r.smear;
-    const on = f.st === 'attack' && m && m.hb && m.hb[0].dmg !== undefined && !m.grab && f.mf >= m.s - 1 && f.mf < m.s + m.a + 4;
-    if (!on) { if (sm.isEnabled()) sm.setEnabled(false); return; }
-    const hb = m.hb[0];
-    const right = Math.sin(f.face) >= 0 ? 1 : -1;
-    const t = (f.mf - (m.s - 1)) / (m.a + 5);
-    const reach = Math.max(0.9, Math.abs(hb.f) + hb.r * 0.9);
-    sm.setEnabled(true);
-    sm.position.copyFromFloats(f.x, f.y + Math.max(0.4, Math.min(1.6, hb.u)), f.z - 0.35);
-    sm.scaling.copyFromFloats(reach * right, reach, 1);
-    const id = f.moveId || '';
-    let rot = -0.9; // forward sweep
-    if (/^u|upsmash|column/.test(id) || hb.ang > 75) rot = 0.25;
-    else if (/^d(air|tilt)/.test(id) || hb.ang < 0) rot = Math.PI + 0.55;
-    else if (id === 'bair') rot = Math.PI - 1.2;
-    else if (id === 'nair' || id === 'dsmash') rot = (f.mf * 0.5) % (Math.PI * 2);
-    sm.rotation.z = rot + t * 0.6;
-    sm.visibility = (1 - t) * 0.85;
+  updateSmear(r, f, dt) {
+    const m = f.move;
+    const hot = f.st === 'attack' && !!m && !m.grab && f.mf >= Math.max(0, m.s - 4) && f.mf < m.s + m.a + 3 && f.freeze <= 0;
+    const sp = hot ? moveSpec(f.char, f.moveId) : null;
+    const reach = sp && sp.prop ? (sp.prop === 'beam' || sp.prop === 'tape' ? 1.6 : 0.9) : 0.3;
+    EXT[0] = reach; EXT[1] = 0.3; EXT[2] = 0.35; EXT[3] = 0.35;
+    r.smear.update(r.rig, hot, dt, EXT);
   }
 
   // Side-on camera that frames every fighter, like a classic platform fighter.
@@ -502,12 +495,12 @@ export class Renderer {
     }
     if (!n) { minX = -4; maxX = 4; minY = 0; maxY = 3; }
     const aspect = this.engine.getRenderWidth() / Math.max(1, this.engine.getRenderHeight());
-    const spanX = maxX - minX + 6, spanY = maxY - minY + 3.6;
+    const spanX = maxX - minX + 6.5, spanY = maxY - minY + 4.4;
     const tv = Math.tan(this.cam.fov / 2);
     let dist = Math.max(spanY / 2 / tv, spanX / 2 / (tv * aspect));
-    dist = Math.max(8, Math.min(17, dist));
-    let tx = (minX + maxX) / 2, ty = (minY + maxY) / 2 + 0.6;
-    tx = Math.max(-12, Math.min(12, tx)); ty = Math.max(1.9, Math.min(4.6, ty));
+    dist = Math.max(7.6, Math.min(19, dist));
+    let tx = (minX + maxX) / 2, ty = (minY + maxY) / 2 + 0.1;
+    tx = Math.max(-12, Math.min(12, tx)); ty = Math.max(1.05, Math.min(4.6, ty));
     // punch-in on big hits
     this.punch = Math.max(0, this.punch - dt * 2.2);
     const pk = this.punch * this.punch;
@@ -515,8 +508,8 @@ export class Renderer {
     this.camDist += (dist - this.camDist) * Math.min(1, dt * 3.2);
     this.camTarget.x += (tx - this.camTarget.x) * Math.min(1, dt * 4.5);
     this.camTarget.y += (ty - this.camTarget.y) * Math.min(1, dt * 4);
-    this.camTarget.z = PZ + 1.5;
-    const pitch = 0.14;
+    this.camTarget.z = PZ + 0.6;
+    const pitch = 0.15;
     this.camYaw = 0;
     const px = this.camTarget.x * 0.92;
     const py = Math.min(CEIL_CAM, this.camTarget.y + Math.sin(pitch) * this.camDist); // stay under the ceiling
@@ -525,6 +518,7 @@ export class Renderer {
     const sh = this.shake * 0.3;
     this.cam.position.copyFromFloats(px + (Math.random() - 0.5) * sh, py + (Math.random() - 0.5) * sh, pz);
     this.cam.setTarget(new Vector3(this.camTarget.x + (Math.random() - 0.5) * sh * 0.3, this.camTarget.y, this.camTarget.z));
+    if (this.debugCam) { const d = this.debugCam; this.cam.position.copyFromFloats(d[0], d[1], d[2]); this.cam.setTarget(new Vector3(d[3], d[4], d[5])); }
     if (this.pipe && this.pipe.chromaticAberrationEnabled) this.pipe.chromaticAberration.aberrationAmount = 60 * pk;
   }
 

@@ -147,7 +147,7 @@ export class Fx {
   }
   dust(x, y, z, dir = 0, n = 5, big = 1) {
     for (let i = 0; i < n; i++) {
-      this.spawn(x + (Math.random() - 0.5) * 0.4, y + 0.15, z - 0.2, { tex: 'smoke', col: '#e9e3d8', add: false, size: (0.45 + Math.random() * 0.3) * big, grow: 1.2, life: 22 + Math.random() * 10, vx: dir * (2 + Math.random() * 2) + (Math.random() - 0.5) * 2, vy: 0.6 + Math.random() * 0.8, drag: 0.9, alpha: 0.75 });
+      this.spawn(x + (Math.random() - 0.5) * 0.4, y + 0.15, z - 0.2, { tex: 'smoke', col: '#e9e3d8', add: false, size: (0.28 + Math.random() * 0.2) * big, grow: 0.9, life: 16 + Math.random() * 8, vx: dir * (2 + Math.random() * 2) + (Math.random() - 0.5) * 2, vy: 0.6 + Math.random() * 0.8, drag: 0.9, alpha: 0.4 });
     }
   }
   ringFloor(x, y, z, col = '#ffffff', size = 1) {

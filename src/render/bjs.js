@@ -6,6 +6,7 @@ export { Vector3, Matrix, Quaternion } from '@babylonjs/core/Maths/math.vector';
 export { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 export { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 export { Mesh } from '@babylonjs/core/Meshes/mesh';
+export { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 export { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 export { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 export { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';

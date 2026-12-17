@@ -434,10 +434,17 @@ function updateFighter(s, f, inp) {
   const ny = f.y + (f.vy + f.ly) * DT;
 
   // ground walking: don't walk off the main floor unless launched
-  if (f.ground && f.onFloor && f.hitstun <= 0 && Math.abs(f.lx) + Math.abs(f.lz) < 1) {
-    f.x = clamp(nx, F.minX + 0.05, F.maxX - 0.05);
-    f.z = clamp(nz, F.minZ + 0.05, F.maxZ - 0.05);
-  } else { f.x = nx; f.z = nz; }
+  // attacks, shields and walking stop at the edge; running or being launched carries you off it
+  const edgeHold = f.ground && f.onFloor && f.hitstun <= 0 && Math.abs(f.lx) < 1 && (f.st !== 'run' || Math.abs(f.vx) < PHYS.walkSpeed + 0.5);
+  if (edgeHold) f.x = clamp(nx, F.minX + 0.05, F.maxX - 0.05); else f.x = nx;
+  f.z = nz;
+
+  // the stage is solid from the side: slide down its wall instead of drifting underneath
+  if (!f.ground && ny < -0.08 && ny > -5 && f.x > F.minX - 0.3 && f.x < F.maxX + 0.3 && f.y < 0.05) {
+    f.x = f.x < 0 ? F.minX - 0.3 : F.maxX + 0.3;
+    if (Math.sign(f.vx) === -Math.sign(f.x)) f.vx = 0;
+    if (Math.sign(f.lx) === -Math.sign(f.x)) f.lx *= -0.4;
+  }
 
   // landing
   const wasGround = f.ground;
@@ -474,13 +481,13 @@ function updateFighter(s, f, inp) {
   // ledge grab
   if (!f.ground && f.vy + f.ly < 0 && f.hitstun <= 0 && f.st !== 'attack' && f.grabbedBy < 0) {
     const od = outsideDist(f.x, f.z);
-    if (od > 0.05 && od < 1.0 && f.y < 0.1 && f.y > -1.8) {
+    if (od > 0.05 && od < 1.25 && f.y < 0.25 && f.y > -2.2 && !(f.ledgeCd > s.t)) {
       f.st = 'ledge'; f.ledgeT = 0; f.vx = f.vy = f.vz = f.lx = f.ly = f.lz = 0;
       f.y = -1.3; f.jumps = 1; f.helpless = false; f.dodged = false; f.ffall = false; f.inv = Math.max(f.inv, 40);
       // snap to just outside the edge, facing in
       const cx = clamp(f.x, F.minX, F.maxX), cz = clamp(f.z, F.minZ, F.maxZ);
       const dx = f.x - cx, dz = f.z - cz, d = len2(dx, dz) || 1;
-      f.x = cx + (dx / d) * 0.35; f.z = cz + (dz / d) * 0.35;
+      f.x = cx + (dx / d) * 0.5; f.z = cz + (dz / d) * 0.5;
       f.face = Math.atan2(-dx, -dz);
       fx(s, { k: 'ledge', who: f.slot });
     }

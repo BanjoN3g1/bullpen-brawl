@@ -5,7 +5,7 @@ import { createMatch, step } from './sim/sim.js';
 import { botInput } from './sim/bot.js';
 import { CHARS, ITEMS, CONDITIONS, BREAKS } from './sim/data.js';
 import { Host, Client, makeCode } from './net/net.js';
-import { initAudio, sfx } from './ui/sound.js';
+import { initAudio, sfx, startMusic, stopMusic, musicIntense } from './ui/sound.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const app = $('#app');
@@ -292,8 +292,11 @@ function beginGame(g) {
   showIntro(g.state);
 }
 
+// test hook: when window.__bbManual is set, the page only advances through __bb.advance(frames)
+let manualNow = 0;
 function loop() {
-  const now = performance.now();
+  if (window.__bbManual && !loop.manual) return;
+  const now = loop.manual ? manualNow : performance.now();
   const dt = Math.min(0.1, (now - (game?.last || now)) / 1000);
   if (game) game.last = now;
   if (!game) { renderer.scene.render(); return; }
@@ -302,12 +305,13 @@ function loop() {
     const inp = controls.poll();
     g.client.send({ t: 'in', inp });
   } else {
-    g.acc += dt;
+    // the final blow plays out in slow motion
+    g.acc += dt * (g.state.phase === 'over' && g.state.phaseT < 40 ? 0.22 : 1);
     let steps = 0;
     while (g.acc >= 1 / 60 && steps < 4) {
       g.acc -= 1 / 60; steps++;
       const inputs = g.state.fighters.map((f, i) => {
-        if (i === g.local) return controls.poll();
+        if (i === g.local && !g.demo) return controls.poll();
         if (f.bot) return botInput(g.state, i, g.mems[i]);
         if (g.mode === 'host' && g.conns[i]) return g.host.takeInput(g.conns[i]);
         return null;
@@ -364,7 +368,7 @@ function updateHud(state, local) {
     (hud.prevS = hud.prevS || [])[i] = s;
     b.textContent = s;
     const hue = Math.max(0, 50 - s * 0.35);
-    b.style.color = `hsl(${hue}, 95%, ${s > 120 ? 55 : 62}%)`;
+    c.style.setProperty('--sc', `hsl(${Math.max(0, 48 - s * 0.32)}, 100%, ${Math.max(46, 100 - s * 0.5)}%)`);
     $('.heads', c).innerHTML = '●'.repeat(Math.max(0, f.lives)) + '<span>' + '○'.repeat(Math.max(0, state.lives - f.lives)) + '</span>';
     $('.meter i', c).style.width = f.meter + '%';
     c.classList.toggle('full', f.meter >= 100);
@@ -434,12 +438,18 @@ function onFx(e, state) {
   const nm = (i) => esc(state.fighters[i]?.name || '');
   switch (e.k) {
     case 'count': sfx.count(); bigText(String(e.n), 'count', 700); break;
-    case 'go': sfx.go(); bigText('BRAWL!', 'go', 800); break;
+    case 'go': sfx.go(); startMusic(); musicIntense(false); bigText('BRAWL!', 'go', 800); break;
     case 'hit': sfx.hit(e.dmg || 4); if (e.style === 'zap' || e.style === 'formula') sfx.zap(); if (e.vic === local) controls.buzz(Math.min(60, 10 + e.dmg * 3)); break;
-    case 'jump': case 'djump': if (e.who === local) sfx.jump(); break;
+    case 'jump': sfx.jump(); break;
+    case 'djump': sfx.djump(); break;
+    case 'move': if (!/spec|grab|superm/.test(e.move)) sfx.swing(/smash/.test(e.move)); break;
+    case 'dash': sfx.dash(); break;
+    case 'dodge': sfx.dodge(); break;
+    case 'ledge': sfx.ledge(); break;
+    case 'bigHit': sfx.bigHit(); break;
     case 'block': sfx.block(); break;
     case 'ko': {
-      sfx.ko(); sfx.shatter();
+      sfx.ko(); sfx.shatter(); musicIntense(state.fighters.some((x) => x.lives === 1));
       const where = e.side === 'ceiling' ? 'THROUGH THE CEILING' : e.side === 'floor' ? 'DOWN TO THE LOBBY' : 'OUT THE WINDOW';
       bigText(`<div class="ko">WALKED OUT</div><div class="ko-sub">${nm(e.who)} · ${where}</div>`, 'kotext', 1600);
       if (e.who === local) controls.buzz(200);
@@ -485,9 +495,9 @@ function onFx(e, state) {
     case 'candy': if (e.who === local) sfx.pickup(); break;
     case 'goodwillGain': if (e.who === local) toast('Someone ate from your bowl. <b>Goodwill +1</b>'); break;
     case 'goodwill': toast('<b>Goodwill cashed in.</b> I-Beam powered up', 'gold'); break;
-    case 'land': if (e.who === local && e.hard) sfx.land(); break;
+    case 'land': sfx.land(); break;
     case 'pto': if (e.vic === local || e.who === local) toast('<b>PTO approved.</b> Untouchable'); break;
-    case 'gameover': bigText(state.winner === state.fighters[local].baseTeam ? '<div class="ko">DEAL CLOSED</div>' : '<div class="ko">DEAL LOST</div>', 'kotext', 2000); break;
+    case 'gameover': stopMusic(); setTimeout(() => sfx.win(), 700); bigText(state.winner === state.fighters[local].baseTeam ? '<div class="ko">DEAL CLOSED</div>' : '<div class="ko">DEAL LOST</div>', 'kotext', 2000); break;
   }
 }
 
@@ -554,4 +564,8 @@ if (new URLSearchParams(location.search).get('room')) {
   btn.onclick = () => { initAudio(); goFullscreen(); ensureRenderer(); onlineMenu(); };
 }
 // handy for testing
-window.__bb = { get game() { return game; }, startLocal, get renderer() { return renderer; } };
+window.__bb = {
+  get game() { return game; }, startLocal, get renderer() { return renderer; },
+  draw() { renderer.render(game.state, game.local, 1 / 60); }, CHARS,
+  advance(n = 1) { loop.manual = true; for (let i = 0; i < n; i++) { manualNow += 1000 / 60; if (game) game.last = manualNow - 1000 / 60; loop(); } loop.manual = false; },
+};

@@ -1,4 +1,5 @@
 // Fighters built from simple shapes with bold outlines, plus procedural animation.
+import { preloadClips, clipsReady, Animator } from './animator.js';
 import { MeshBuilder, TransformNode, StandardMaterial, DynamicTexture, Color3, Mesh, Vector3, Matrix, Quaternion, LoadAssetContainerAsync, FresnelParameters } from './bjs.js';
 
 const matCache = new Map();
@@ -297,6 +298,7 @@ export function disposeFighter(rig) {
 const MODEL_FILES = { SBH: 'models/sbh.glb', AGR: 'models/agr.glb' };
 const containers = {};
 export function preloadModels(scene) {
+  preloadClips();
   for (const id in MODEL_FILES) {
     containers[id] = { ready: false };
     const load = typeof __MODEL_B64__ !== 'undefined' && __MODEL_B64__
@@ -316,7 +318,7 @@ export function preloadModels(scene) {
         if (tex) sm.emissiveTexture = tex; // self-lit from its own colours so fighters never go dark against the windows
         // bright rim light so fighters pop off the background
         try {
-          sm.emissiveFresnelParameters = new FresnelParameters({ bias: 0.15, power: 2.4, leftColor: new Color3(0.95, 0.95, 0.95), rightColor: new Color3(0.42, 0.42, 0.42) });
+          sm.emissiveFresnelParameters = new FresnelParameters({ bias: 0.15, power: 2.4, leftColor: new Color3(0.95, 0.95, 0.95), rightColor: new Color3(0.62, 0.62, 0.62) });
         } catch (e) { /* older builds */ }
         for (const mesh of c.meshes) if (mesh.material === mat) mesh.material = sm;
       }
@@ -324,7 +326,7 @@ export function preloadModels(scene) {
     }).catch((e) => { console.warn('model load failed', id, e); containers[id] = { ready: false, failed: true }; });
   }
 }
-export function modelReady(id) { return !!containers[id]?.ready; }
+export function modelReady(id) { return !!containers[id]?.ready && clipsReady(id); }
 
 const S = Matrix.Scaling(-1, 1, 1); // Babylon (left-handed) <-> glTF (right-handed) mirror
 const BONES = {
@@ -378,6 +380,8 @@ export function attachModel(rig, scene) {
   }
   rig.model = top;
   rig.bones = bones;
+  rig.nodes = nodes;
+  if (clipsReady(rig.charId)) rig.anim = new Animator(rig.charId, nodes);
   for (const m of rig.bodyMeshes) m.dispose();
   rig.bodyMeshes = [];
   return true;
@@ -736,3 +740,4 @@ function attackPose(rig, f, t, show) {
       setR(P.shR, -1.4 * w, 0, -0.2);
   }
 }
+
