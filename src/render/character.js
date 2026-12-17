@@ -1,0 +1,513 @@
+// Fighters built from simple shapes with bold outlines, plus procedural animation.
+import { MeshBuilder, TransformNode, StandardMaterial, Color3, Mesh, Vector3 } from './bjs.js';
+
+const matCache = new Map();
+export function toonMat(scene, hex, opts = {}) {
+  const key = hex + JSON.stringify(opts) + scene.uid;
+  if (matCache.has(key)) return matCache.get(key);
+  const m = new StandardMaterial('m' + hex, scene);
+  const c = Color3.FromHexString(hex);
+  m.diffuseColor = c;
+  m.specularColor = new Color3(0.08, 0.08, 0.08);
+  m.emissiveColor = c.scale(opts.glow ?? 0.18);
+  if (opts.alpha !== undefined) m.alpha = opts.alpha;
+  if (opts.spec) m.specularColor = new Color3(opts.spec, opts.spec, opts.spec);
+  matCache.set(key, m);
+  return m;
+}
+
+function outline(mesh, w = 0.025) {
+  mesh.renderOutline = true;
+  mesh.outlineWidth = w;
+  mesh.outlineColor = new Color3(0.06, 0.07, 0.09);
+}
+
+function part(scene, name, mesh, parent, mat, pos, ol = true) {
+  mesh.material = mat;
+  mesh.parent = parent;
+  if (pos) mesh.position.copyFromFloats(pos[0], pos[1], pos[2]);
+  if (ol) outline(mesh);
+  mesh.isPickable = false;
+  return mesh;
+}
+
+function node(name, parent, pos) {
+  const n = new TransformNode(name, parent.getScene ? parent.getScene() : undefined);
+  n.parent = parent;
+  if (pos) n.position.copyFromFloats(pos[0], pos[1], pos[2]);
+  return n;
+}
+
+export function buildFighter(scene, charId, data, opts = {}) {
+  const c = data.colors;
+  const casual = opts.casual;
+  const root = new TransformNode('fighter' + charId, scene);
+  const body = new TransformNode('body', scene); body.parent = root; body.position.y = 0.92;
+  const m = {
+    shirt: toonMat(scene, casual ? (charId === 'SBH' ? '#d7d2c4' : '#6d7b8c') : c.shirt),
+    pants: toonMat(scene, casual ? '#3b4b66' : c.pants),
+    skin: toonMat(scene, c.skin, { glow: 0.25 }),
+    hair: toonMat(scene, c.hair),
+    shoes: toonMat(scene, c.shoes),
+    black: toonMat(scene, '#101114', { glow: 0 }),
+    silver: toonMat(scene, '#d9dde3', { spec: 0.9, glow: 0.3 }),
+    gold: toonMat(scene, c.belt || '#c9a13a', { spec: 0.6, glow: 0.3 }),
+    white: toonMat(scene, '#f7f7f5', { glow: 0.35 }),
+    blouse: toonMat(scene, '#2a2d33'),
+  };
+  const rig = { root, body, charId, parts: {} };
+
+  // ---- legs ----
+  for (const side of [-1, 1]) {
+    const hip = node('hip', body, [0.14 * side, -0.02, 0]);
+    let thigh, shin;
+    if (charId === 'AGR') {
+      thigh = MeshBuilder.CreateCylinder('thigh', { height: 0.46, diameterTop: 0.2, diameterBottom: 0.24, tessellation: 12 }, scene);
+      shin = MeshBuilder.CreateCylinder('shin', { height: 0.44, diameterTop: 0.24, diameterBottom: 0.34, tessellation: 12 }, scene);
+    } else {
+      thigh = MeshBuilder.CreateCapsule('thigh', { height: 0.48, radius: 0.1, tessellation: 10 }, scene);
+      shin = MeshBuilder.CreateCapsule('shin', { height: 0.46, radius: 0.09, tessellation: 10 }, scene);
+    }
+    part(scene, 'thigh', thigh, hip, m.pants, [0, -0.22, 0]);
+    const knee = node('knee', hip, [0, -0.44, 0]);
+    part(scene, 'shin', shin, knee, m.pants, [0, -0.22, 0]);
+    const foot = MeshBuilder.CreateBox('foot', { width: 0.15, height: 0.1, depth: 0.3 }, scene);
+    part(scene, 'foot', foot, knee, m.shoes, [0, -0.45, 0.06]);
+    if (charId === 'AGR') {
+      const sole = MeshBuilder.CreateBox('sole', { width: 0.16, height: 0.03, depth: 0.31 }, scene);
+      part(scene, 'sole', sole, knee, m.white, [0, -0.5, 0.06], false);
+    }
+    rig.parts[side < 0 ? 'hipL' : 'hipR'] = hip;
+    rig.parts[side < 0 ? 'kneeL' : 'kneeR'] = knee;
+  }
+
+  // ---- torso ----
+  const spine = node('spine', body, [0, 0.02, 0]);
+  rig.parts.spine = spine;
+  const torso = charId === 'AGR'
+    ? MeshBuilder.CreateCylinder('torso', { height: 0.62, diameterTop: 0.5, diameterBottom: 0.38, tessellation: 14 }, scene)
+    : MeshBuilder.CreateCylinder('torso', { height: 0.62, diameterTop: 0.46, diameterBottom: 0.36, tessellation: 14 }, scene);
+  torso.scaling.z = 0.62;
+  part(scene, 'torso', torso, spine, m.shirt, [0, 0.32, 0]);
+  if (charId === 'AGR') {
+    // blouse V and gold-accent belt
+    const blouse = MeshBuilder.CreateBox('blouse', { width: 0.14, height: 0.26, depth: 0.02 }, scene);
+    part(scene, 'blouse', blouse, spine, m.blouse, [0, 0.46, 0.15], false);
+    const belt = MeshBuilder.CreateTorus('belt', { diameter: 0.38, thickness: 0.05, tessellation: 18 }, scene);
+    belt.scaling.z = 0.66;
+    part(scene, 'belt', belt, spine, m.black, [0, 0.03, 0], false);
+    const buckle = MeshBuilder.CreateBox('buckle', { width: 0.09, height: 0.06, depth: 0.03 }, scene);
+    part(scene, 'buckle', buckle, spine, m.gold, [0, 0.03, 0.13], false);
+  } else {
+    // shirt placket and collar
+    const placket = MeshBuilder.CreateBox('placket', { width: 0.03, height: 0.5, depth: 0.02 }, scene);
+    part(scene, 'placket', placket, spine, toonMat(scene, '#7fb0dc'), [0, 0.32, 0.145], false);
+    const belt = MeshBuilder.CreateTorus('belt', { diameter: 0.36, thickness: 0.045, tessellation: 18 }, scene);
+    belt.scaling.z = 0.66;
+    part(scene, 'belt', belt, spine, m.black, [0, 0.03, 0], false);
+  }
+  const collar = MeshBuilder.CreateCylinder('collar', { height: 0.06, diameterTop: 0.18, diameterBottom: 0.22, tessellation: 12 }, scene);
+  part(scene, 'collar', collar, spine, charId === 'AGR' ? m.blouse : m.shirt, [0, 0.64, 0], false);
+
+  // ---- head ----
+  const neck = node('neck', spine, [0, 0.66, 0]);
+  rig.parts.neck = neck;
+  const head = MeshBuilder.CreateSphere('head', { diameter: 0.46, segments: 14 }, scene);
+  head.scaling.y = 1.08;
+  part(scene, 'head', head, neck, m.skin, [0, 0.24, 0]);
+  if (charId === 'SBH') {
+    const hair = MeshBuilder.CreateSphere('hair', { diameter: 0.49, segments: 12, slice: 0.5 }, scene);
+    hair.scaling.y = 0.75;
+    part(scene, 'hair', hair, neck, m.hair, [0, 0.29, -0.015]);
+    const quiff = MeshBuilder.CreateSphere('quiff', { diameter: 0.22, segments: 8 }, scene);
+    quiff.scaling.copyFromFloats(1.6, 0.6, 1);
+    part(scene, 'quiff', quiff, neck, m.hair, [0.02, 0.47, 0.1], false);
+    // stubble
+    const stub = MeshBuilder.CreateSphere('stub', { diameter: 0.4, segments: 10, slice: 0.45 }, scene);
+    stub.rotation.x = Math.PI;
+    part(scene, 'stub', stub, neck, toonMat(scene, '#b99b80', { glow: 0.2 }), [0, 0.18, 0.04], false);
+    // round black acrylic glasses
+    for (const sd of [-1, 1]) {
+      const lens = MeshBuilder.CreateTorus('lens', { diameter: 0.13, thickness: 0.032, tessellation: 16 }, scene);
+      lens.rotation.x = Math.PI / 2;
+      part(scene, 'lens', lens, neck, m.black, [0.085 * sd, 0.27, 0.215], false);
+      const glass = MeshBuilder.CreateDisc('glass', { radius: 0.055, tessellation: 14 }, scene);
+      glass.rotation.y = Math.PI;
+      part(scene, 'glass', glass, neck, toonMat(scene, '#bfe3ff', { alpha: 0.35, glow: 0.4 }), [0.085 * sd, 0.27, 0.218], false);
+    }
+    const bridge = MeshBuilder.CreateBox('bridge', { width: 0.05, height: 0.018, depth: 0.018 }, scene);
+    part(scene, 'bridge', bridge, neck, m.black, [0, 0.275, 0.22], false);
+  } else {
+    // long dark hair
+    const hairTop = MeshBuilder.CreateSphere('hair', { diameter: 0.5, segments: 12, slice: 0.55 }, scene);
+    hairTop.scaling.y = 0.8;
+    part(scene, 'hair', hairTop, neck, m.hair, [0, 0.27, -0.02]);
+    const hairBack = MeshBuilder.CreateCapsule('hairBack', { height: 0.72, radius: 0.2, tessellation: 10 }, scene);
+    hairBack.scaling.z = 0.55;
+    part(scene, 'hairBack', hairBack, neck, m.hair, [0, 0.05, -0.12]);
+    for (const sd of [-1, 1]) {
+      const strand = MeshBuilder.CreateCapsule('strand', { height: 0.55, radius: 0.07, tessellation: 8 }, scene);
+      part(scene, 'strand', strand, neck, m.hair, [0.19 * sd, 0.1, 0.03], false);
+    }
+    // eyes
+  }
+  for (const sd of [-1, 1]) {
+    const eye = MeshBuilder.CreateSphere('eye', { diameter: 0.05, segments: 6 }, scene);
+    part(scene, 'eye', eye, neck, m.black, [0.085 * sd, 0.27, 0.2], false);
+  }
+  const mouth = MeshBuilder.CreateBox('mouth', { width: 0.08, height: 0.015, depth: 0.01 }, scene);
+  part(scene, 'mouth', mouth, neck, toonMat(scene, '#8a4b3d'), [0, 0.14, 0.215], false);
+
+  // ---- arms ----
+  for (const side of [-1, 1]) {
+    const sh = node('shoulder', spine, [0.29 * side, 0.56, 0]);
+    const upper = MeshBuilder.CreateCapsule('upper', { height: 0.38, radius: 0.075, tessellation: 10 }, scene);
+    part(scene, 'upper', upper, sh, m.shirt, [0, -0.17, 0]);
+    const elbow = node('elbow', sh, [0, -0.34, 0]);
+    const fore = MeshBuilder.CreateCapsule('fore', { height: 0.34, radius: 0.065, tessellation: 10 }, scene);
+    // SBH: rolled sleeves show skin on forearms
+    part(scene, 'fore', fore, elbow, charId === 'SBH' ? m.skin : m.shirt, [0, -0.15, 0]);
+    if (charId === 'SBH') {
+      const cuff = MeshBuilder.CreateTorus('cuff', { diameter: 0.15, thickness: 0.05, tessellation: 12 }, scene);
+      part(scene, 'cuff', cuff, elbow, m.shirt, [0, -0.02, 0], false);
+    }
+    const hand = MeshBuilder.CreateSphere('hand', { diameter: 0.13, segments: 8 }, scene);
+    part(scene, 'hand', hand, elbow, m.skin, [0, -0.34, 0]);
+    if (side < 0) {
+      const watch = MeshBuilder.CreateTorus('watch', { diameter: 0.12, thickness: 0.035, tessellation: 12 }, scene);
+      part(scene, 'watch', watch, elbow, m.silver, [0, -0.27, 0], false);
+    }
+    const handNode = node('handN', elbow, [0, -0.36, 0]);
+    rig.parts[side < 0 ? 'shL' : 'shR'] = sh;
+    rig.parts[side < 0 ? 'elL' : 'elR'] = elbow;
+    rig.parts[side < 0 ? 'handL' : 'handR'] = handNode;
+  }
+
+  // ---- props (shown during moves) ----
+  rig.props = buildProps(scene, rig, charId, m);
+  // ---- shield bubble ----
+  const bubble = MeshBuilder.CreateSphere('shield', { diameter: 1.9, segments: 16 }, scene);
+  bubble.material = toonMat(scene, charId === 'SBH' ? '#ffe14a' : '#33d6e8', { alpha: 0.28, glow: 0.8 });
+  bubble.parent = root; bubble.position.y = 0.95; bubble.isVisible = false; bubble.isPickable = false;
+  rig.bubble = bubble;
+  // ---- ring under fighter for team color ----
+  return rig;
+}
+
+function buildProps(scene, rig, charId, m) {
+  const props = {};
+  const hide = (mesh) => { mesh.isVisible = false; mesh.getChildMeshes().forEach((c) => (c.isVisible = false)); return mesh; };
+  if (charId === 'SBH') {
+    // giant newspaper (Exposé)
+    const paper = MeshBuilder.CreateBox('paper', { width: 0.9, height: 1.2, depth: 0.04 }, scene);
+    paper.material = toonMat(scene, '#f2efe6', { glow: 0.4 });
+    outline(paper, 0.02);
+    paper.parent = rig.parts.handR; paper.position.y = -0.4;
+    const mast = MeshBuilder.CreateBox('mast', { width: 0.8, height: 0.16, depth: 0.05 }, scene);
+    mast.material = toonMat(scene, '#141414'); mast.parent = paper; mast.position.y = 0.45;
+    props.paper = hide(paper);
+    // notepad (counter)
+    const pad = MeshBuilder.CreateBox('pad', { width: 0.32, height: 0.42, depth: 0.04 }, scene);
+    pad.material = toonMat(scene, '#ffe14a', { glow: 0.4 }); outline(pad, 0.02);
+    pad.parent = rig.parts.handL; pad.position.y = -0.1;
+    props.pad = hide(pad);
+    // laptop (reach)
+    const lap = MeshBuilder.CreateBox('laptop', { width: 0.5, height: 0.03, depth: 0.34 }, scene);
+    lap.material = toonMat(scene, '#c8ccd2', { spec: 0.6 }); outline(lap, 0.02);
+    lap.parent = rig.parts.handR; lap.position.y = -0.15;
+    props.laptop = hide(lap);
+    // wine glass (taunt)
+    const glass = MeshBuilder.CreateCylinder('wine', { height: 0.22, diameterTop: 0.12, diameterBottom: 0.02 }, scene);
+    glass.material = toonMat(scene, '#7a1030', { glow: 0.3 }); glass.parent = rig.parts.handR; glass.position.y = -0.05;
+    props.wine = hide(glass);
+  } else {
+    // I-beam
+    const beam = new Mesh('beam', scene);
+    const web = MeshBuilder.CreateBox('web', { width: 0.06, height: 0.3, depth: 2.4 }, scene);
+    const fl1 = MeshBuilder.CreateBox('fl1', { width: 0.28, height: 0.05, depth: 2.4 }, scene);
+    const fl2 = fl1.clone('fl2');
+    fl1.position.y = 0.15; fl2.position.y = -0.15;
+    const steel = toonMat(scene, '#8f9aa6', { spec: 0.6 });
+    for (const p of [web, fl1, fl2]) { p.material = steel; p.parent = beam; outline(p, 0.02); }
+    beam.parent = rig.parts.handR; beam.position.copyFromFloats(0, -0.05, 1.1);
+    props.beam = hide(beam);
+    // measuring tape (reach)
+    const tape = MeshBuilder.CreateBox('tape', { width: 0.08, height: 0.01, depth: 2.2 }, scene);
+    tape.material = toonMat(scene, '#ffd23f', { glow: 0.5 }); tape.parent = rig.parts.handR; tape.position.copyFromFloats(0, -0.05, 1.1);
+    props.tape = hide(tape);
+    // wrench (fair)
+    const wrench = MeshBuilder.CreateBox('wrench', { width: 0.08, height: 0.5, depth: 0.05 }, scene);
+    wrench.material = steel; outline(wrench, 0.02); wrench.parent = rig.parts.handR; wrench.position.y = -0.25;
+    props.wrench = hide(wrench);
+    // hard hat (up tilt / column)
+    const hat = MeshBuilder.CreateSphere('hat', { diameter: 0.54, segments: 10, slice: 0.5 }, scene);
+    hat.material = toonMat(scene, '#ffcc00', { glow: 0.3 }); outline(hat, 0.02);
+    hat.parent = rig.parts.neck; hat.position.y = 0.38;
+    props.hat = hide(hat);
+  }
+  // held items
+  const book = MeshBuilder.CreateBox('heldBook', { width: 0.36, height: 0.46, depth: 0.12 }, scene);
+  book.material = toonMat(scene, '#123a7a', { glow: 0.3 }); outline(book, 0.02);
+  book.parent = rig.parts.handR; book.position.y = -0.1;
+  props.heldBook = hide(book);
+  const stapler = MeshBuilder.CreateBox('heldStapler', { width: 0.12, height: 0.1, depth: 0.32 }, scene);
+  stapler.material = toonMat(scene, '#cc2b2b', { glow: 0.3 }); outline(stapler, 0.02);
+  stapler.parent = rig.parts.handR; stapler.position.y = -0.08;
+  props.heldStapler = hide(stapler);
+  return props;
+}
+
+export function disposeFighter(rig) {
+  rig.root.dispose(false, false);
+}
+
+// ---------------- animation ----------------
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => t * t * (3 - 2 * t);
+
+function setR(n, x, y, z) { n.rotation.x = x; n.rotation.y = y; n.rotation.z = z; }
+
+// Returns 0..1 progress through startup / active / endlag
+function phases(m, mf) {
+  const s = m.s, a = m.a, e = m.e;
+  if (mf < s) return { ph: 'wind', t: mf / Math.max(1, s) };
+  if (mf < s + a) return { ph: 'hit', t: (mf - s) / Math.max(1, a) };
+  return { ph: 'end', t: Math.min(1, (mf - s - a) / Math.max(1, e)) };
+}
+
+export function poseFighter(rig, f, time, moves) {
+  const P = rig.parts;
+  // reset
+  rig.body.position.y = 0.92; rig.body.position.z = 0; rig.body.position.x = 0;
+  setR(rig.body, 0, 0, 0);
+  setR(P.spine, 0, 0, 0); setR(P.neck, 0, 0, 0);
+  setR(P.shL, 0, 0, 0.12); setR(P.shR, 0, 0, -0.12);
+  setR(P.elL, 0, 0, 0); setR(P.elR, 0, 0, 0);
+  setR(P.hipL, 0, 0, 0); setR(P.hipR, 0, 0, 0);
+  setR(P.kneeL, 0, 0, 0); setR(P.kneeR, 0, 0, 0);
+  for (const k in rig.props) { const p = rig.props[k]; if (p.isVisible) { p.isVisible = false; p.getChildMeshes().forEach((c) => (c.isVisible = false)); } }
+  const show = (k) => { const p = rig.props[k]; if (!p) return; p.isVisible = true; p.getChildMeshes().forEach((c) => (c.isVisible = true)); };
+  rig.bubble.isVisible = false;
+
+  const st = f.st;
+  const t = time;
+  const fightStance = () => {
+    const br = Math.sin(t * 3) * 0.03;
+    rig.body.position.y = 0.88 + br;
+    P.spine.rotation.x = 0.12;
+    setR(P.shL, -0.9, 0, 0.35); setR(P.elL, -1.5, 0, 0);
+    setR(P.shR, -0.7, 0, -0.3); setR(P.elR, -1.7, 0, 0);
+    P.hipL.rotation.x = -0.15; P.kneeL.rotation.x = 0.3;
+    P.hipR.rotation.x = 0.15; P.kneeR.rotation.x = 0.2;
+    P.hipL.rotation.z = 0.08; P.hipR.rotation.z = -0.08;
+  };
+
+  if (f.held) show(f.held.type === 'pitchbook' ? 'heldBook' : 'heldStapler');
+
+  if (st === 'idle' || st === 'charge' && false) {
+    if (f.taunt > 0) return tauntPose(rig, f, t, show);
+    fightStance();
+    return;
+  }
+  if (st === 'run') {
+    const sp = 11;
+    const c = Math.sin(t * sp), c2 = Math.cos(t * sp);
+    rig.body.position.y = 0.9 + Math.abs(c2) * 0.06;
+    P.spine.rotation.x = 0.28;
+    P.hipL.rotation.x = c * 0.9; P.hipR.rotation.x = -c * 0.9;
+    P.kneeL.rotation.x = Math.max(0, -c) * 1.2 + 0.2; P.kneeR.rotation.x = Math.max(0, c) * 1.2 + 0.2;
+    P.shL.rotation.x = -c * 0.9; P.shR.rotation.x = c * 0.9;
+    P.elL.rotation.x = -1.2; P.elR.rotation.x = -1.2;
+    P.shL.rotation.z = 0.2; P.shR.rotation.z = -0.2;
+    return;
+  }
+  if (st === 'air') {
+    const up = f.vy + f.ly > 0;
+    P.spine.rotation.x = up ? -0.1 : 0.15;
+    P.hipL.rotation.x = -0.9; P.kneeL.rotation.x = 1.4;
+    P.hipR.rotation.x = up ? 0.2 : -0.3; P.kneeR.rotation.x = up ? 0.4 : 0.9;
+    setR(P.shL, -0.4, 0, 0.9); setR(P.shR, -0.4, 0, -0.9);
+    P.elL.rotation.x = -0.6; P.elR.rotation.x = -0.6;
+    if (f.helpless) { rig.body.rotation.x = Math.sin(t * 6) * 0.1; P.neck.rotation.x = 0.3; }
+    return;
+  }
+  if (st === 'ledge') {
+    rig.body.position.y = 0.6;
+    setR(P.shL, -2.9, 0, 0.1); setR(P.shR, -2.9, 0, -0.1);
+    P.hipL.rotation.x = 0.2 + Math.sin(t * 4) * 0.2; P.hipR.rotation.x = -Math.sin(t * 4) * 0.2;
+    return;
+  }
+  if (st === 'hurt' || st === 'grabbed') {
+    const sp = Math.abs(f.lx) + Math.abs(f.ly) + Math.abs(f.lz);
+    if (sp > 9 && st === 'hurt') {
+      // tumble
+      rig.body.rotation.x = t * 12;
+      setR(P.shL, -2.5, 0, 0.6); setR(P.shR, -2.5, 0, -0.6);
+      P.hipL.rotation.x = -1.2; P.hipR.rotation.x = 0.6; P.kneeL.rotation.x = 1.4;
+    } else {
+      P.spine.rotation.x = -0.35; P.neck.rotation.x = -0.4;
+      setR(P.shL, -0.5, 0, 1.2); setR(P.shR, -0.5, 0, -1.2);
+      P.hipL.rotation.x = 0.3; P.hipR.rotation.x = -0.2;
+      rig.body.position.z = -0.05;
+    }
+    return;
+  }
+  if (st === 'shield') {
+    fightStance();
+    setR(P.shL, -1.4, 0.5, 0); setR(P.shR, -1.4, -0.5, 0);
+    P.elL.rotation.x = -1.6; P.elR.rotation.x = -1.6;
+    rig.bubble.isVisible = true;
+    const s = 0.55 + (f.shieldHP / 100) * 0.5;
+    rig.bubble.scaling.copyFromFloats(s, s, s);
+    return;
+  }
+  if (st === 'dizzy') {
+    rig.body.rotation.z = Math.sin(t * 5) * 0.2;
+    P.neck.rotation.z = Math.sin(t * 5 + 1) * 0.4;
+    setR(P.shL, 0, 0, 0.3); setR(P.shR, 0, 0, -0.3);
+    return;
+  }
+  if (st === 'charge') {
+    const shake = Math.sin(t * 60) * 0.03 * Math.min(1, f.charge / 30);
+    rig.body.position.x = shake;
+    P.spine.rotation.x = -0.25; P.spine.rotation.y = 0.6;
+    if (f.char === 'SBH') { setR(P.shR, -2.6, 0, -0.3); P.elR.rotation.x = -0.4; setR(P.shL, -2.4, 0, 0.3); show('paper'); }
+    else { setR(P.shR, -2.2, 0, -0.2); P.elR.rotation.x = -0.6; setR(P.shL, -2.2, 0, 0.2); show('beam'); rig.props.beam.rotation.x = -1.2; }
+    P.hipL.rotation.x = -0.4; P.kneeL.rotation.x = 0.6; P.hipR.rotation.x = 0.4; P.kneeR.rotation.x = 0.2;
+    rig.body.position.y = 0.82;
+    return;
+  }
+  if (st === 'attack' && f.move) {
+    attackPose(rig, f, t, show);
+    return;
+  }
+  fightStance();
+}
+
+function tauntPose(rig, f, t, show) {
+  const P = rig.parts;
+  if (f.char === 'SBH') {
+    show('wine');
+    setR(P.shR, -1.4, 0.4, 0); P.elR.rotation.x = -1.6 + Math.sin(t * 6) * 0.2;
+    P.neck.rotation.x = 0.2; P.spine.rotation.z = Math.sin(t * 2) * 0.05;
+  } else {
+    setR(P.shR, -1.2, -0.6, 0); P.elR.rotation.x = -1.8;
+    P.spine.rotation.x = -0.1; P.neck.rotation.x = -0.2;
+  }
+}
+
+function attackPose(rig, f, t, show) {
+  const P = rig.parts;
+  const m = f.move;
+  const { ph, t: k } = phases(m, f.mf);
+  const w = ph === 'wind' ? ease(k) : ph === 'hit' ? 1 : 1 - ease(k);
+  const anim = m.anim;
+  const isS = f.char === 'SBH';
+  // base stance
+  rig.body.position.y = 0.88;
+  P.spine.rotation.x = 0.1;
+  P.hipL.rotation.x = -0.2; P.kneeL.rotation.x = 0.3; P.hipR.rotation.x = 0.25; P.kneeR.rotation.x = 0.2;
+  setR(P.shL, -0.8, 0, 0.3); P.elL.rotation.x = -1.4;
+  const fwd = ph === 'wind' ? -k * 0.5 : ph === 'hit' ? 1 : 1 - k;
+  switch (anim) {
+    case 'jab':
+      setR(P.shR, lerp(-0.6, -1.6, fwd), 0, -0.1); P.elR.rotation.x = lerp(-1.7, -0.1, fwd);
+      P.spine.rotation.y = -0.4 * fwd;
+      break;
+    case 'jab2':
+      setR(P.shL, lerp(-0.6, -1.6, fwd), 0, 0.1); P.elL.rotation.x = lerp(-1.7, -0.1, fwd);
+      P.spine.rotation.y = 0.4 * fwd;
+      setR(P.shR, -0.8, 0, -0.3); P.elR.rotation.x = -1.5;
+      break;
+    case 'jab3':
+      setR(P.shL, lerp(-0.6, -1.55, fwd), 0, 0); setR(P.shR, lerp(-0.6, -1.55, fwd), 0, 0);
+      P.elL.rotation.x = lerp(-1.7, -0.05, fwd); P.elR.rotation.x = lerp(-1.7, -0.05, fwd);
+      P.spine.rotation.x = 0.1 + 0.25 * fwd;
+      break;
+    case 'swipe': case 'whip': {
+      const sweep = ph === 'wind' ? -1.2 * k : ph === 'hit' ? lerp(-1.2, 1.0, k) : 1.0;
+      setR(P.shR, -1.5, sweep, -0.1); P.elR.rotation.x = -0.15;
+      P.spine.rotation.y = sweep * 0.4;
+      if (ph !== 'wind') show(anim === 'swipe' ? 'laptop' : 'tape');
+      break;
+    }
+    case 'smash': {
+      // overhead newspaper slam
+      show('paper');
+      const a = ph === 'wind' ? -2.8 : ph === 'hit' ? lerp(-2.8, -0.9, Math.min(1, k * 2)) : -0.9;
+      setR(P.shR, a, 0, -0.2); setR(P.shL, a, 0, 0.2); P.elR.rotation.x = -0.2; P.elL.rotation.x = -0.2;
+      P.spine.rotation.x = ph === 'wind' ? -0.3 : 0.45;
+      break;
+    }
+    case 'beam': {
+      show('beam');
+      const sweep = ph === 'wind' ? -1.0 : ph === 'hit' ? lerp(-1.0, 0.9, k) : 0.9;
+      setR(P.shR, -1.4, sweep, 0); setR(P.shL, -1.4, sweep, 0); P.elR.rotation.x = -0.1; P.elL.rotation.x = -0.3;
+      P.spine.rotation.y = sweep * 0.6;
+      rig.props.beam.rotation.x = 0;
+      break;
+    }
+    case 'upsmash': case 'column':
+      setR(P.shR, lerp(-0.5, -3.0, fwd), 0, -0.2); setR(P.shL, lerp(-0.5, -3.0, fwd), 0, 0.2);
+      P.elR.rotation.x = -0.1; P.elL.rotation.x = -0.1;
+      rig.body.position.y = 0.88 + 0.15 * fwd;
+      P.spine.rotation.x = -0.2 * fwd;
+      if (anim === 'column') show('hat');
+      break;
+    case 'nair':
+      rig.body.rotation.y = ph === 'wind' ? 0 : ph === 'hit' ? k * Math.PI * 2 : 0;
+      setR(P.shL, -1.5, 0, 1.4); setR(P.shR, -1.5, 0, -1.4);
+      P.hipL.rotation.x = -0.6; P.kneeL.rotation.x = 1.0; P.hipR.rotation.x = 0.4; P.kneeR.rotation.x = 0.6;
+      break;
+    case 'fair': {
+      const a = ph === 'wind' ? -2.6 : ph === 'hit' ? lerp(-2.6, -0.4, k) : -0.4;
+      setR(P.shR, a, 0, -0.1); P.elR.rotation.x = -0.1;
+      if (!isS) show('wrench');
+      P.hipL.rotation.x = -0.9; P.kneeL.rotation.x = 1.3; P.hipR.rotation.x = -0.4; P.kneeR.rotation.x = 1.0;
+      break;
+    }
+    case 'dair':
+      P.hipL.rotation.x = ph === 'hit' ? 0.1 : -1.2; P.kneeL.rotation.x = ph === 'hit' ? 0 : 1.6;
+      P.hipR.rotation.x = ph === 'hit' ? 0.1 : -1.2; P.kneeR.rotation.x = ph === 'hit' ? 0 : 1.6;
+      setR(P.shL, -0.3, 0, 1.4); setR(P.shR, -0.3, 0, -1.4);
+      break;
+    case 'cast':
+      setR(P.shR, lerp(-0.8, -1.6, fwd), 0, 0); P.elR.rotation.x = lerp(-1.4, 0, fwd);
+      setR(P.shL, -1.2, 0.3, 0); P.elL.rotation.x = -1.6;
+      P.spine.rotation.y = -0.2 * fwd;
+      break;
+    case 'throw':
+      setR(P.shR, ph === 'wind' ? -2.8 : -1.2, 0, -0.2); P.elR.rotation.x = ph === 'wind' ? -1.2 : -0.1;
+      P.spine.rotation.y = ph === 'wind' ? 0.5 : -0.4; P.spine.rotation.x = ph === 'wind' ? -0.1 : 0.3;
+      break;
+    case 'upB': case 'crane':
+      setR(P.shR, -3.0, 0, -0.1); setR(P.shL, -3.0, 0, 0.1); P.elR.rotation.x = -0.1; P.elL.rotation.x = -0.1;
+      P.hipL.rotation.x = -0.2; P.hipR.rotation.x = 0.2; P.kneeL.rotation.x = 0.5;
+      if (anim === 'upB') rig.body.rotation.y = f.mf * 0.5;
+      break;
+    case 'counter':
+      show('pad');
+      setR(P.shL, -1.6, 0.4, 0); P.elL.rotation.x = -1.2;
+      setR(P.shR, -1.2, -0.3, 0); P.elR.rotation.x = -1.6;
+      P.neck.rotation.x = 0.25;
+      break;
+    case 'build': case 'bowl':
+      rig.body.position.y = 0.7;
+      P.hipL.rotation.x = -1.0; P.kneeL.rotation.x = 1.6; P.hipR.rotation.x = 0.4; P.kneeR.rotation.x = 1.2;
+      setR(P.shR, -1.3, 0, 0); P.elR.rotation.x = -0.2; setR(P.shL, -1.3, 0, 0); P.elL.rotation.x = -0.2;
+      P.spine.rotation.x = 0.4;
+      break;
+    case 'grab':
+      setR(P.shR, -1.5, -0.2, 0); setR(P.shL, -1.5, 0.2, 0); P.elR.rotation.x = -0.3; P.elL.rotation.x = -0.3;
+      P.spine.rotation.x = 0.3;
+      break;
+    case 'super':
+      rig.body.position.y = 0.92 + Math.min(1, f.mf / 30) * 0.8;
+      setR(P.shR, -0.2, 0, -2.2); setR(P.shL, -0.2, 0, 2.2);
+      P.neck.rotation.x = -0.3;
+      P.hipL.rotation.x = -0.3; P.kneeL.rotation.x = 0.6;
+      break;
+    default:
+      setR(P.shR, -1.4 * w, 0, -0.2);
+  }
+}

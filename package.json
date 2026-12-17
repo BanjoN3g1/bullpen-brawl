@@ -1,0 +1,21 @@
+{
+  "name": "bullpen-brawl",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "vite": "^6.4.6",
+    "vite-plugin-singlefile": "^2.3.4"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^9.40.0",
+    "peerjs": "^1.5.5"
+  },
+  "type": "module"
+}
