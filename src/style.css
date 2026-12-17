@@ -162,26 +162,45 @@ button { font-family: var(--font); cursor: pointer; }
 /* ---------------- touch controls ---------------- */
 .controls { position: absolute; inset: 0; pointer-events: none !important; z-index: 6; }
 .controls > * { pointer-events: auto; }
-.stick-zone { position: absolute; left: 0; top: 90px; bottom: 0; width: 45%; }
-.cam-zone { position: absolute; right: 0; top: 90px; bottom: 0; width: 55%; }
-.stick-base { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); pointer-events: none !important; }
-.stick-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,.75); transform: translate(-50%,-50%); }
-.cbtn { position: absolute; border-radius: 50%; border: 3px solid rgba(255,255,255,.55); color: #fff; font-weight: 900; font-size: 11px; letter-spacing: .04em; display: flex; align-items: center; justify-content: center; touch-action: none; text-shadow: 0 1px 2px #000; }
+.stick-zone { position: absolute; left: 0; top: 84px; bottom: 0; width: 46%; }
+.cam-zone { position: absolute; right: 0; top: 84px; bottom: 0; width: 54%; }
+.hand-zone { position: absolute; bottom: 0; top: 84px; pointer-events: none !important; }
+.hand-zone.left { left: 0; width: 46%; background: linear-gradient(90deg, rgba(47,134,224,.10), rgba(47,134,224,0)); border-right: 1px dashed rgba(255,255,255,.1); }
+.hand-zone.right { right: 0; width: 54%; background: linear-gradient(270deg, rgba(255,77,90,.10), rgba(255,77,90,0)); }
+.hand-zone em { position: absolute; bottom: 6px; font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: .12em; color: rgba(255,255,255,.55); text-shadow: 0 1px 2px #000; }
+.hand-zone.left em { left: max(14px, env(safe-area-inset-left)); }
+.hand-zone.right em { right: max(14px, env(safe-area-inset-right)); }
+.stick-base { position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; background: rgba(255,255,255,.14); border: 3px solid rgba(255,255,255,.5); pointer-events: none !important; }
+.stick-base.rest { left: calc(max(20px, env(safe-area-inset-left)) + 84px); top: calc(100% - 96px); opacity: .8; }
+.stick-base b { position: absolute; top: -20px; left: 50%; transform: translateX(-50%); font-size: 11px; letter-spacing: .1em; color: #fff; text-shadow: 0 1px 2px #000; }
+.stick-base:not(.rest) b { display: none; }
+.stick-knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 2px 6px rgba(0,0,0,.4); transform: translate(-50%,-50%); }
+.cbtn { position: absolute; border-radius: 50%; border: 3px solid rgba(255,255,255,.6); color: #fff; font-weight: 900; font-size: 12px; letter-spacing: .04em; display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: none; text-shadow: 0 1px 2px #000; box-shadow: 0 3px 8px rgba(0,0,0,.35); }
 .cbtn span { pointer-events: none; }
+.cbtn small { pointer-events: none; font-size: 8px; font-weight: 700; opacity: .85; letter-spacing: 0; margin-top: 2px; }
 .cbtn.down { transform: scale(.92); filter: brightness(1.3); }
-.btn-attack { width: 96px; height: 96px; right: max(22px, env(safe-area-inset-right)); bottom: 26px; background: rgba(255,77,90,.78); font-size: 14px; }
-.btn-special { width: 78px; height: 78px; right: calc(max(22px, env(safe-area-inset-right)) + 108px); bottom: 20px; background: rgba(47,134,224,.8); }
-.btn-jump { width: 70px; height: 70px; right: calc(max(22px, env(safe-area-inset-right)) + 14px); bottom: 136px; background: rgba(63,196,107,.8); }
-.btn-shield { width: 58px; height: 58px; right: calc(max(22px, env(safe-area-inset-right)) + 104px); bottom: 112px; background: rgba(160,170,185,.75); font-size: 10px; }
-.btn-super { width: 70px; height: 70px; right: calc(max(22px, env(safe-area-inset-right)) + 96px); bottom: 182px; background: radial-gradient(circle, var(--volt), #ff9d00); color: var(--ink); text-shadow: none; animation: pulse .7s infinite; border-color: #fff; }
+/* right hand: a thumb arc around the big ATTACK button */
+.btn-attack { width: 100px; height: 100px; right: max(22px, env(safe-area-inset-right)); bottom: 22px; background: rgba(255,77,90,.85); font-size: 15px; }
+.btn-special { width: 76px; height: 76px; right: calc(max(22px, env(safe-area-inset-right)) + 112px); bottom: 16px; background: rgba(47,134,224,.85); }
+.btn-jump { width: 72px; height: 72px; right: calc(max(22px, env(safe-area-inset-right)) + 14px); bottom: 134px; background: rgba(63,196,107,.85); }
+.btn-super { width: 70px; height: 70px; right: calc(max(22px, env(safe-area-inset-right)) + 100px); bottom: 110px; background: radial-gradient(circle, var(--volt), #ff9d00); color: var(--ink); text-shadow: none; animation: pulse .7s infinite; border-color: #fff; }
+/* left hand: block sits above the move stick */
+.btn-shield { width: 62px; height: 62px; left: calc(max(20px, env(safe-area-inset-left)) + 6px); bottom: 178px; background: rgba(140,150,168,.8); font-size: 11px; }
 .cbtn.charging { box-shadow: 0 0 0 6px rgba(255,225,74,.7); }
 .cbtn .aim { display: none; position: absolute; left: 50%; top: 50%; height: 6px; background: var(--volt); transform-origin: 0 50%; border-radius: 3px; pointer-events: none; margin-top: -3px; }
+.coach { position: absolute; inset: 84px 0 0 0; pointer-events: none !important; transition: opacity .4s; }
+.coach.hidden { opacity: 0; display: block !important; }
+.coach .tip { position: absolute; top: 18%; max-width: 230px; background: rgba(12,16,24,.82); color: #fff; border-radius: 14px; padding: 10px 14px; font-size: 13px; line-height: 1.35; }
+.coach .tip b { display: block; font-size: 15px; margin-bottom: 2px; }
+.coach .tip.l { left: max(18px, env(safe-area-inset-left)); border-left: 4px solid #2f86e0; }
+.coach .tip.r { right: max(18px, env(safe-area-inset-right)); border-right: 4px solid #ff4d5a; text-align: right; }
 @media (pointer: fine) { .cbtn { opacity: .75; } }
 @media (max-height: 380px) {
-  .btn-attack { width: 82px; height: 82px; bottom: 16px; }
-  .btn-special { width: 66px; height: 66px; bottom: 12px; right: calc(max(18px, env(safe-area-inset-right)) + 92px); }
-  .btn-jump { width: 60px; height: 60px; bottom: 112px; }
-  .btn-shield { width: 50px; height: 50px; bottom: 90px; right: calc(max(18px, env(safe-area-inset-right)) + 88px); }
-  .btn-super { bottom: 150px; }
+  .btn-attack { width: 86px; height: 86px; bottom: 14px; }
+  .btn-special { width: 66px; height: 66px; bottom: 10px; right: calc(max(18px, env(safe-area-inset-right)) + 96px); }
+  .btn-jump { width: 62px; height: 62px; bottom: 112px; }
+  .btn-super { width: 60px; height: 60px; bottom: 92px; right: calc(max(18px, env(safe-area-inset-right)) + 86px); }
+  .btn-shield { width: 54px; height: 54px; bottom: 150px; }
+  .stick-base.rest { top: calc(100% - 84px); }
   .card { min-width: 120px; } .card .face { width: 32px; height: 32px; } .card .stress b { font-size: 20px; }
 }

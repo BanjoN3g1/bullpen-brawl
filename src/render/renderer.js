@@ -3,7 +3,7 @@ import {
   Matrix, Engine, Scene, FreeCamera, Vector3, MeshBuilder, Color3, TransformNode, StandardMaterial, DynamicTexture, Mesh,
 } from './bjs.js';
 import { buildWorld } from './world.js';
-import { buildFighter, poseFighter, toonMat, disposeFighter } from './character.js';
+import { buildFighter, poseFighter, toonMat, disposeFighter, preloadModels, attachModel, modelReady, driveModel } from './character.js';
 import { CHARS, ARENA } from '../sim/data.js';
 
 const TEAM_COLORS = ['#ff4d5a', '#2f86e0', '#3fc46b', '#ffb020'];
@@ -16,9 +16,10 @@ export class Renderer {
     this.scene = new Scene(this.engine);
     this.scene.skipPointerMovePicking = true;
     this.world = buildWorld(this.scene);
+    preloadModels(this.scene);
     this.cam = new FreeCamera('cam', new Vector3(0, 6, -14), this.scene);
-    this.cam.minZ = 0.2; this.cam.maxZ = 900; this.cam.fov = 0.95;
-    this.camYaw = 0; this.camPitch = 0.42; this.camDist = 9;
+    this.cam.minZ = 0.2; this.cam.maxZ = 900; this.cam.fov = 0.82;
+    this.camYaw = 0; this.camPitch = 0.25; this.camDist = 10;
     this.camManualT = 0;
     this.camTarget = new Vector3(0, 1, 0);
     this.rigs = [];
@@ -47,6 +48,7 @@ export class Renderer {
   makeRig(f, state) {
     const casual = state.conds.includes('casual');
     const rig = buildFighter(this.scene, f.char, CHARS[f.char], { casual });
+    attachModel(rig, this.scene);
     const ring = MeshBuilder.CreateTorus('ring', { diameter: 1.0, thickness: 0.07, tessellation: 24 }, this.scene);
     ring.material = toonMat(this.scene, TEAM_COLORS[f.baseTeam ?? f.team], { glow: 1.0 });
     ring.isPickable = false;
@@ -61,7 +63,7 @@ export class Renderer {
   camForward() { return [Math.sin(this.camYaw), Math.cos(this.camYaw)]; }
   rotateCamera(dx, dy) {
     this.camYaw += dx * 0.006;
-    this.camPitch = Math.max(0.08, Math.min(0.9, this.camPitch + dy * 0.004));
+    this.camPitch = Math.max(0.12, Math.min(0.75, this.camPitch + dy * 0.004));
     this.camManualT = 1.4;
   }
   snapCamera() { this.camManualT = 0; this.snapReq = true; }
@@ -129,7 +131,9 @@ export class Renderer {
       if (!visible) return;
       r.rig.root.position.copyFromFloats(f.x, f.y, f.z);
       r.rig.root.rotation.y = f.face;
+      if (!r.rig.model && modelReady(f.char)) attachModel(r.rig, this.scene);
       poseFighter(r.rig, f, this.time + i * 0.7, CHARS[f.char].moves);
+      driveModel(r.rig);
       // invulnerability blink
       const blink = f.inv > 0 && Math.floor(this.time * 20) % 2 === 0;
       r.rig.root.getChildMeshes().forEach((m) => { if (m.name !== 'shield') m.visibility = blink ? 0.4 : 1; });
@@ -416,22 +420,22 @@ export class Renderer {
       if (d < rd) { rd = d; riv = o; }
     }
     this.camManualT -= dt;
-    let wantDist = 8.5;
+    let wantDist = 9.5;
     if (riv) {
       const dx = riv.x - tx, dz = riv.z - tz;
       // look a little toward the rival so both fit
-      tx += dx * 0.3; tz += dz * 0.3; ty += (riv.y + 1.2 - ty) * 0.25;
-      wantDist = Math.min(16, 7.5 + rd * 0.5);
-      if (this.camManualT <= 0 && rd > 0.8) {
-        // auto-yaw: put the camera behind me, looking at the rival
-        const want = Math.atan2(riv.x - me.x, riv.z - me.z);
-        let d = want - this.camYaw;
-        while (d > Math.PI) d -= Math.PI * 2;
-        while (d < -Math.PI) d += Math.PI * 2;
-        this.camYaw += d * (this.snapReq ? 1 : Math.min(1, dt * 1.6));
-        this.snapReq = false;
-      }
+      tx += dx * 0.35; tz += dz * 0.35; ty += (riv.y + 1.2 - ty) * 0.25;
+      wantDist = Math.min(17, 8.5 + rd * 0.55);
     }
+    // The stage is framed like the concept art: camera on the open side, looking at the window wall.
+    // It swings a little with the action and can be dragged, but never turns away from the bay.
+    if (this.camManualT <= 0) {
+      const want = Math.max(-0.4, Math.min(0.4, tx * 0.035));
+      this.camYaw += (want - this.camYaw) * (this.snapReq ? 1 : Math.min(1, dt * 1.4));
+      this.camPitch += (0.25 - this.camPitch) * Math.min(1, dt * 1.2);
+      this.snapReq = false;
+    }
+    this.camYaw = Math.max(-0.6, Math.min(0.6, this.camYaw));
     this.camDist += (wantDist - this.camDist) * Math.min(1, dt * 3);
     this.camTarget.x += (tx - this.camTarget.x) * Math.min(1, dt * 8);
     this.camTarget.y += (ty - this.camTarget.y) * Math.min(1, dt * 6);

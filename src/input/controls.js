@@ -24,15 +24,22 @@ export class Controls {
   build() {
     const el = document.createElement('div');
     el.className = 'controls';
+    // Left hand: move (and flick up to jump) plus block. Right hand: attack, special, jump, super.
     el.innerHTML = `
+      <div class="hand-zone left"><em>LEFT THUMB · MOVE</em></div>
+      <div class="hand-zone right"><em>RIGHT THUMB · ACT</em></div>
       <div class="stick-zone"></div>
-      <div class="stick-base hidden"><div class="stick-knob"></div></div>
       <div class="cam-zone"></div>
-      <button class="cbtn btn-attack" data-b="attack"><span>ATTACK</span><i class="aim"></i></button>
-      <button class="cbtn btn-special" data-b="special"><span>SPECIAL</span><i class="aim"></i></button>
+      <div class="stick-base rest"><div class="stick-knob"></div><b>MOVE</b></div>
+      <button class="cbtn btn-shield" data-b="shield"><span>BLOCK</span><small>tap: grab</small></button>
+      <button class="cbtn btn-attack" data-b="attack"><span>ATTACK</span><small>hold+drag: smash</small><i class="aim"></i></button>
+      <button class="cbtn btn-special" data-b="special"><span>SPECIAL</span><small>drag ↑ ↓ ↔</small><i class="aim"></i></button>
       <button class="cbtn btn-jump" data-b="jump"><span>JUMP</span></button>
-      <button class="cbtn btn-shield" data-b="shield"><span>BLOCK</span></button>
       <button class="cbtn btn-super hidden" data-b="super"><span>SUPER</span></button>
+      <div class="coach hidden">
+        <div class="tip l"><b>Left thumb</b>Drag anywhere here to move.<br>Flick up to jump. Block is above.</div>
+        <div class="tip r"><b>Right thumb</b>Tap to hit (auto-aim).<br>Drag a button to aim it.</div>
+      </div>
     `;
     this.root.appendChild(el);
     this.el = el;
@@ -174,7 +181,7 @@ export class Controls {
     if (this.stick.id !== null) return;
     const t = e.changedTouches[0];
     this.stick.id = t.identifier; this.stick.ox = t.clientX; this.stick.oy = t.clientY; this.stick.x = 0; this.stick.y = 0;
-    this.stickBase.classList.remove('hidden');
+    this.stickBase.classList.remove('rest');
     this.stickBase.style.left = t.clientX + 'px'; this.stickBase.style.top = t.clientY + 'px';
     this.knob.style.transform = 'translate(-50%,-50%)';
   }
@@ -201,7 +208,7 @@ export class Controls {
   stickEnd(e) {
     for (const t of e.changedTouches) if (t.identifier === this.stick.id) {
       this.stick.id = null; this.stick.x = 0; this.stick.y = 0; this.flickLock = false;
-      this.stickBase.classList.add('hidden');
+      this.homeStick();
     }
   }
 
@@ -240,10 +247,26 @@ export class Controls {
     return [x, y];
   }
 
+  homeStick() {
+    this.stickBase.classList.add('rest');
+    this.stickBase.style.left = ''; this.stickBase.style.top = '';
+    this.knob.style.transform = 'translate(-50%,-50%)';
+  }
+  // A short "which hand does what" card at the start of each match (first few matches only).
+  coach() {
+    const n = +(localStorage.getItem('bb_coach') || 0);
+    if (n >= 3) return;
+    localStorage.setItem('bb_coach', String(n + 1));
+    const c = this.el.querySelector('.coach');
+    c.classList.remove('hidden');
+    clearTimeout(this.coachT);
+    this.coachT = setTimeout(() => c.classList.add('hidden'), 5200);
+  }
+
   setSuperReady(ready) {
     this.buttons.super.classList.toggle('hidden', !ready);
   }
-  show(v) { this.el.style.display = v ? '' : 'none'; }
+  show(v) { this.el.style.display = v ? '' : 'none'; if (v) { this.homeStick(); this.coach(); } }
 
   // Called once per sim frame. Returns this frame's input and clears queued actions.
   poll() {

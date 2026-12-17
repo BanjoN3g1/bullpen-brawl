@@ -1,5 +1,5 @@
 // Fighters built from simple shapes with bold outlines, plus procedural animation.
-import { MeshBuilder, TransformNode, StandardMaterial, Color3, Mesh, Vector3 } from './bjs.js';
+import { MeshBuilder, TransformNode, StandardMaterial, Color3, Mesh, Vector3, Matrix, Quaternion, LoadAssetContainerAsync } from './bjs.js';
 
 const matCache = new Map();
 export function toonMat(scene, hex, opts = {}) {
@@ -22,7 +22,9 @@ function outline(mesh, w = 0.025) {
   mesh.outlineColor = new Color3(0.06, 0.07, 0.09);
 }
 
+let curBody = null; // collects the stand-in body meshes so a 3D model can replace them
 function part(scene, name, mesh, parent, mat, pos, ol = true) {
+  if (curBody) curBody.push(mesh);
   mesh.material = mat;
   mesh.parent = parent;
   if (pos) mesh.position.copyFromFloats(pos[0], pos[1], pos[2]);
@@ -55,7 +57,8 @@ export function buildFighter(scene, charId, data, opts = {}) {
     white: toonMat(scene, '#f7f7f5', { glow: 0.35 }),
     blouse: toonMat(scene, '#2a2d33'),
   };
-  const rig = { root, body, charId, parts: {} };
+  const rig = { root, body, charId, parts: {}, bodyMeshes: [] };
+  curBody = rig.bodyMeshes;
 
   // ---- legs ----
   for (const side of [-1, 1]) {
@@ -183,6 +186,7 @@ export function buildFighter(scene, charId, data, opts = {}) {
     rig.parts[side < 0 ? 'handL' : 'handR'] = handNode;
   }
 
+  curBody = null;
   // ---- props (shown during moves) ----
   rig.props = buildProps(scene, rig, charId, m);
   // ---- shield bubble ----
@@ -258,7 +262,108 @@ function buildProps(scene, rig, charId, m) {
 }
 
 export function disposeFighter(rig) {
+  if (rig.model) rig.model.dispose();
   rig.root.dispose(false, false);
+}
+
+// ---------------- 3D models ----------------
+// Rigged models generated from the character art. The stand-in rig above keeps running the
+// animation; every frame its joint rotations are copied onto the model's skeleton.
+const MODEL_FILES = { SBH: 'models/sbh.glb', AGR: 'models/agr.glb' };
+const containers = {};
+export function preloadModels(scene) {
+  for (const id in MODEL_FILES) {
+    containers[id] = { ready: false };
+    LoadAssetContainerAsync(MODEL_FILES[id], scene).then((c) => {
+      // flat cel-style material from the model's own texture, outlined like the rest of the game
+      for (const mat of c.materials.slice()) {
+        const tex = mat.albedoTexture || mat.diffuseTexture;
+        const sm = new StandardMaterial('modelMat' + id, scene);
+        sm.diffuseTexture = tex; sm.specularColor = new Color3(0.06, 0.06, 0.06);
+        sm.emissiveColor = new Color3(0.42, 0.42, 0.42);
+        for (const mesh of c.meshes) if (mesh.material === mat) mesh.material = sm;
+      }
+      containers[id] = { ready: true, c };
+    }).catch((e) => { console.warn('model load failed', id, e); containers[id] = { ready: false, failed: true }; });
+  }
+}
+export function modelReady(id) { return !!containers[id]?.ready; }
+
+const S = Matrix.Scaling(-1, 1, 1); // Babylon (left-handed) <-> glTF (right-handed) mirror
+const BONES = {
+  Spine01: 'spine', neck: 'neck',
+  LeftArm: 'shL', LeftForeArm: 'elL', RightArm: 'shR', RightForeArm: 'elR',
+  LeftUpLeg: 'hipL', LeftLeg: 'kneeL', RightUpLeg: 'hipR', RightLeg: 'kneeR',
+};
+function rotOnly(m) {
+  const sc = new Vector3(), q = new Quaternion(), t = new Vector3();
+  m.decompose(sc, q, t);
+  return Matrix.FromQuaternionToRef ? (() => { const r = new Matrix(); Matrix.FromQuaternionToRef(q, r); return r; })() : q.toRotationMatrix(new Matrix());
+}
+
+export function attachModel(rig, scene) {
+  const ct = containers[rig.charId];
+  if (!ct || !ct.ready) return false;
+  const inst = ct.c.instantiateModelsToScene((n) => n, false, { doNotInstantiate: true });
+  const top = inst.rootNodes[0];
+  top.parent = rig.body;
+  top.position.copyFromFloats(0, -0.92, 0);
+  const nodes = {};
+  for (const n of top.getChildTransformNodes(false)) nodes[n.name] = n;
+  const meshes = top.getChildMeshes(false);
+  for (const mesh of meshes) {
+    mesh.isPickable = false; mesh.alwaysSelectAsActiveMesh = true;
+    mesh.renderOutline = true; mesh.outlineWidth = 0.012; mesh.outlineColor = new Color3(0.06, 0.07, 0.09);
+  }
+  // rest pose, measured in model space (under the loader's root)
+  top.computeWorldMatrix(true);
+  const topInv = top.getWorldMatrix().clone().invert();
+  const restW = (n) => { n.computeWorldMatrix(true); return rotOnly(n.getWorldMatrix().multiply(topInv)); };
+  const restPos = (n) => Vector3.TransformCoordinates(n.getAbsolutePosition(), topInv);
+  const bones = [];
+  for (const name in BONES) {
+    const n = nodes[name];
+    if (!n) continue;
+    if (!n.rotationQuaternion) n.rotationQuaternion = Quaternion.FromEulerVector(n.rotation);
+    const L0 = new Matrix(); Matrix.FromQuaternionToRef(n.rotationQuaternion, L0);
+    const Wp0 = n.parent ? restW(n.parent) : Matrix.Identity();
+    bones.push({ n, part: BONES[name], L0, Wp0, Wp0i: Wp0.clone().invert(), C: null, Ci: null });
+  }
+  // arms are modelled in an A-pose; the animation assumes arms hanging straight down
+  for (const side of ['Left', 'Right']) {
+    const a = nodes[side + 'Arm'], f = nodes[side + 'ForeArm'];
+    if (!a || !f) continue;
+    const u = restPos(f).subtract(restPos(a)).normalize();
+    const q = new Quaternion(); Quaternion.FromUnitVectorsToRef(u, new Vector3(0, -1, 0), q);
+    let C = new Matrix(); Matrix.FromQuaternionToRef(q, C);
+    if (Vector3.TransformNormal(u, C).y > -0.9) C = C.transpose();
+    for (const b of bones) if (b.n === a || b.n === f) { b.C = C; b.Ci = C.clone().invert(); }
+  }
+  rig.model = top;
+  rig.bones = bones;
+  for (const m of rig.bodyMeshes) m.dispose();
+  rig.bodyMeshes = [];
+  return true;
+}
+
+const _R = new Matrix(), _T = new Matrix(), _U = new Matrix(), _q = new Quaternion();
+export function driveModel(rig) {
+  if (!rig.bones) return;
+  for (const b of rig.bones) {
+    const p = rig.parts[b.part];
+    const r = p.rotation;
+    Matrix.RotationYawPitchRollToRef(r.y, r.x, r.z, _R);
+    S.multiplyToRef(_R, _T); _T.multiplyToRef(S, _R); // into glTF space
+    let D = _R;
+    if (b.C) {
+      if (b.part.startsWith('sh')) { b.C.multiplyToRef(_R, _U); D = _U; }          // C * R
+      else { b.C.multiplyToRef(_R, _T); _T.multiplyToRef(b.Ci, _U); D = _U; }    // C * R * C^-1
+    }
+    // L = L0 * Wp0 * D * Wp0^-1
+    b.L0.multiplyToRef(b.Wp0, _T); _T.multiplyToRef(D, _R); _R.multiplyToRef(b.Wp0i, _T);
+    Quaternion.FromRotationMatrixToRef(_T, _q);
+    b.n.rotationQuaternion.copyFrom(_q);
+  }
 }
 
 // ---------------- animation ----------------

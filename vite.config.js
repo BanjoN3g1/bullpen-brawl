@@ -16,6 +16,6 @@ export default defineConfig({
   } : {},
   plugins: artifact ? [{
     name: 'cdn-babylon',
-    transformIndexHtml: (html) => html.replace('</head>', '<script src="https://cdn.jsdelivr.net/npm/babylonjs@9.38.1/babylon.js"></script>\n</head>'),
+    transformIndexHtml: (html) => html.replace('</head>', '<script src="https://cdn.jsdelivr.net/npm/babylonjs@9.38.1/babylon.js"></script>\n<script src="https://cdn.jsdelivr.net/npm/babylonjs-loaders@9.38.1/babylonjs.loaders.min.js"></script>\n</head>'),
   }] : [],
 });

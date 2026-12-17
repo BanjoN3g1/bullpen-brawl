@@ -9,14 +9,14 @@ export const ARENA = {
   floor: { minX: -11, maxX: 11, minZ: -6.5, maxZ: 6.5 },
   // One-way platforms: land from above, pass through from below
   platforms: [
-    { id: 'table', x: 0, z: 0, w: 5.2, d: 2.0, y: 1.0 },
-    { id: 'deskL', x: -7, z: -3.4, w: 3.0, d: 1.4, y: 0.9 },
-    { id: 'deskR', x: 7, z: 3.4, w: 3.0, d: 1.4, y: 0.9 },
-    { id: 'lightL', x: -4.6, z: 2.2, w: 3.6, d: 1.3, y: 3.4 },
-    { id: 'lightR', x: 4.6, z: -2.2, w: 3.6, d: 1.3, y: 3.4 },
+    { id: 'table', x: 0, z: 2.6, w: 6.0, d: 1.9, y: 1.0 },   // glass conference table
+    { id: 'island', x: -7.4, z: 3.2, w: 3.0, d: 1.1, y: 1.05 }, // kitchenette island
+    { id: 'copy', x: 7.4, z: 3.0, w: 2.8, d: 1.0, y: 1.0 },   // copy station counter
+    { id: 'lightL', x: -4.0, z: 1.2, w: 3.8, d: 1.2, y: 3.5 },  // hanging light panels
+    { id: 'lightR', x: 4.0, z: 1.2, w: 3.8, d: 1.2, y: 3.5 },
   ],
   blast: { out: 9, low: -10, high: 16 }, // distance past the floor edge, fall depth, ceiling
-  spawns: [[-6, 0, 0], [6, 0, 0], [-3, 0, 4], [3, 0, -4]],
+  spawns: [[-5.5, 0, -0.5], [5.5, 0, -0.5], [-2.5, 0, -3.5], [2.5, 0, -3.5]],
 };
 
 export const PHYS = {
