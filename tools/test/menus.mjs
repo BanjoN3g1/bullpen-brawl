@@ -1,0 +1,16 @@
+import puppeteer from 'puppeteer-core';
+const [url, out] = process.argv.slice(2);
+const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 844, height: 390, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: true });
+page.on('pageerror', e => console.log('PAGEERROR: '+e.message));
+await page.goto(url, { waitUntil: 'load' });
+await page.waitForSelector('#clockin'); await new Promise(r=>setTimeout(r,800));
+await page.screenshot({ path: out+'-1title.png' });
+await page.evaluate(()=>document.querySelector('#clockin').click());
+await new Promise(r=>setTimeout(r,2500));
+await page.screenshot({ path: out+'-2menu.png' });
+await page.evaluate(()=>document.querySelector('#m-quick').click());
+await new Promise(r=>setTimeout(r,2500));
+await page.screenshot({ path: out+'-3select.png' });
+await browser.close();
