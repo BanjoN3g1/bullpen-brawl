@@ -269,8 +269,8 @@ function buildProps(scene, rig, charId, m) {
     // AirPods: always in
     const pods = new Mesh('pods', scene);
     for (const sx of [-1, 1]) {
-      const bud = MeshBuilder.CreateSphere('bud', { diameter: 0.036, segments: 6 }, scene); bud.material = toonMat(scene, '#e9ecef', { glow: 0.15 }); bud.parent = pods; bud.position.copyFromFloats(sx * 0.118, 0, 0);
-      const stem = MeshBuilder.CreateCylinder('stem', { height: 0.06, diameter: 0.014, tessellation: 6 }, scene); stem.material = bud.material; stem.parent = pods; stem.position.copyFromFloats(sx * 0.118, -0.034, 0.01);
+      const bud = MeshBuilder.CreateSphere('bud', { diameter: 0.036, segments: 6 }, scene); bud.material = toonMat(scene, '#e9ecef', { glow: 0.15 }); bud.parent = pods; bud.position.copyFromFloats(sx * 0.1, 0, 0);
+      const stem = MeshBuilder.CreateCylinder('stem', { height: 0.06, diameter: 0.014, tessellation: 6 }, scene); stem.material = bud.material; stem.parent = pods; stem.position.copyFromFloats(sx * 0.1, -0.034, 0.01);
     }
     pods.parent = rig.parts.neck; pods.position.y = 0.3;
     props.pods = pods; pods.alwaysOn = true;
