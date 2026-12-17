@@ -274,7 +274,14 @@ const containers = {};
 export function preloadModels(scene) {
   for (const id in MODEL_FILES) {
     containers[id] = { ready: false };
-    LoadAssetContainerAsync(MODEL_FILES[id], scene).then((c) => {
+    const load = typeof __MODEL_B64__ !== 'undefined' && __MODEL_B64__
+      ? fetch(MODEL_FILES[id] + '.b64.txt').then((r) => r.text()).then((t) => {
+        const bin = atob(t.trim()); const u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        return LoadAssetContainerAsync(u8, scene, { pluginExtension: '.glb' });
+      })
+      : LoadAssetContainerAsync(MODEL_FILES[id], scene);
+    load.then((c) => {
       // flat cel-style material from the model's own texture, outlined like the rest of the game
       for (const mat of c.materials.slice()) {
         const tex = mat.albedoTexture || mat.diffuseTexture;
